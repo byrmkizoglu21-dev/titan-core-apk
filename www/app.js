@@ -568,3 +568,53 @@ if (typeof window.say === "function") {
     };
   }
 })();
+(function () {
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a");
+    if (!btn || btn.closest("#titanWaModal")) return;
+    if ((btn.textContent || "").trim().toLowerCase() === "wa") {
+      setTimeout(() => {
+        const modal = document.getElementById("titanWaModal");
+        if (!modal) return;
+        const allCards = Array.from(document.querySelectorAll("*")).filter((el) => {
+          if (el.closest("#titanWaModal")) return false;
+          const t = (el.innerText || "").trim();
+          return t.includes("WA") && /\bKP\d{8,}\b/i.test(t) && t.length < 450;
+        });
+        const card = allCards.find((el) => el.contains(btn)) || allCards[0];
+        const raw = card ? card.innerText : "";
+        const lines = raw.split("\n").map((s) => s.trim()).filter(Boolean);
+        const topLine = lines.find((l) => /\d{3,6}/.test(l) && l.toLowerCase() !== "wa") || "";
+        const noMatch = topLine.match(/\b(\d{3,6})\b/) || raw.match(/\b(\d{3,6})\b/);
+        const kpMatch = raw.match(/\b(KP\d+)\b/i);
+        const telDigits = (raw.replace(/\s+/g, "").match(/(?:90)?(5\d{9})/) || [])[1] || "";
+        const adPart = topLine.replace(/^\d+\s*[•·-]\s*/, "").replace(/\bWA\b/gi, "").trim() || "Müşterimiz";
+        const order = {
+          siparis_no: noMatch ? noMatch[1] : "",
+          musteri: adPart,
+          kp: kpMatch ? kpMatch[1] : "",
+          telefon: telDigits,
+          durum: raw
+        };
+        const msg = getWaTemplate(order);
+        modal.querySelector("#titanWaTitle").textContent = `#${order.siparis_no} • ${order.musteri}`;
+        const ta = modal.querySelector("#titanWaText");
+        ta.value = msg;
+        const openLink = modal.querySelector("#titanWaOpen");
+        openLink.removeAttribute("target");
+        openLink.onclick = async (ev) => {
+          ev.preventDefault();
+          const finalMsg = ta.value;
+          try { await navigator.clipboard.writeText(finalMsg); } catch (_) {}
+          const phone = order.telefon ? `90${order.telefon}` : "";
+          const encoded = encodeURIComponent(finalMsg);
+          if (phone) {
+            window.location.href = `https://api.whatsapp.com/send?phone=${phone}&text=${encoded}`;
+          } else {
+            window.location.href = `https://api.whatsapp.com/send?text=${encoded}`;
+          }
+        };
+      }, 60);
+    }
+  }, true);
+})();
