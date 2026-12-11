@@ -420,3 +420,40 @@ window.addEventListener("DOMContentLoaded", () => {
   populateVoices();
   refreshAll();
 });
+function getWaTemplate(order) {
+  const no = order.siparis_no || order.id || "";
+  const ad = order.musteri || order.customer || "Müşterimiz";
+  const kp = order.kp || order.kargo_no || "";
+  const durum = (order.durum || order.status || "").toLowerCase();
+
+  if (durum.includes("tamam") || durum.includes("teslim edildi")) {
+    return `Merhaba ${ad} 😊\n\n📦 Titan Kılıf Shop siparişiniz teslim edilmiştir. Güle güle kullanın!\n\n❤️ Kılıfınızın fotoğrafını bizimle paylaşır ve Instagram sayfamıza yorum bırakırsanız çok mutlu oluruz.\n📷 Instagram: https://instagram.com/titankilifshop\n\n🙏 Bizi tercih ettiğiniz için teşekkür ederiz!\n*Titan Kılıf Shop*`;
+  }
+
+  if (durum.includes("teslim edilemedi") || durum.includes("şube") || durum.includes("sorun") || durum.includes("iade")) {
+    return `⚠️ *KARGO TESLİM UYARISI*\nMerhaba ${ad},\n\n📦 *#${no}* numaralı siparişiniz adresinizde bulunamamanız nedeniyle teslim edilememiş ve PTT şubesinde beklemektedir.\n\n🔍 *Takip No:* ${kp}\n⏳ Kargonuzu *3 iş günü içinde* şubeden teslim almanız gerekmektedir. Aksi hâlde gönderi iade edilecektir.\n\n⚠️ *Önemli:* Kişiye özel ürünlerde yasal istisnalar saklı kalmak kaydıyla cayma hakkı bulunmamaktadır. Teslim almamak cayma hakkı oluşturmaz.\n\n🔗 Takip: https://www.ptt.gov.tr/\n*Titan Kılıf Shop*`;
+  }
+
+  return `Merhaba ${ad} 😊\n\n📦 *#${no}* numaralı siparişiniz kargoya verildi.\n\n🔍 *Takip No:* ${kp}\n🔗 Takip: https://www.ptt.gov.tr/\n\nBizi tercih ettiğiniz için teşekkür ederiz ❤️\n*Titan Kılıf Shop*`;
+}
+
+function speakWithPrefix(text) {
+  const msg = `Tabii ki haşmetlim. ${text}`;
+  if ("speechSynthesis" in window) {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(msg);
+    u.lang = "tr-TR";
+    window.speechSynthesis.speak(u);
+  }
+  return msg;
+}
+
+async function markWaSent(order) {
+  const no = order.siparis_no || order.id;
+  const baseUrl = localStorage.getItem("titan_api_url") || "http://93.177.102.148:5000";
+  const apiKey = localStorage.getItem("titan_api_key") || "titan1234";
+  await fetch(`${baseUrl}/api/orders/${encodeURIComponent(no)}/wa-sent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-API-Key": apiKey }
+  });
+}
