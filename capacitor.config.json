@@ -1,0 +1,9 @@
+{
+  "appId": "com.titancore.bkcase",
+  "appName": "Titan Core",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}
