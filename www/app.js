@@ -75,7 +75,11 @@ function openQueue(q) {
 
 function headers() {
   const h = { "Content-Type": "application/json" };
-  if (state.apiKey) h["X-API-Key"] = state.apiKey;
+  if (state.apiKey) {
+    h["X-API-Key"] = state.apiKey;
+    h["X-API-Token"] = state.apiKey;
+    h["X-Titan-Key"] = state.apiKey;
+  }
   return h;
 }
 
