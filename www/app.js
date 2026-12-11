@@ -457,6 +457,83 @@
     } catch (_) {}
   }
 
+  let ttsAudio = null;
+
+  function speakAudioFallback(msg) {
+    try {
+      if (ttsAudio) {
+        try { ttsAudio.pause(); } catch (_) {}
+      }
+      const chunks = String(msg || "").match(/.{1,180}(\s|$)/g) || [String(msg || "")];
+      let idx = 0;
+
+      const playNext = () => {
+        if (idx >= chunks.length) return;
+        const part = chunks[idx++].trim();
+        if (!part) return playNext();
+        const url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=tr&q=" + encodeURIComponent(part);
+        ttsAudio = new Audio(url);
+        ttsAudio.playbackRate = Math.max(0.7, Math.min(1.5, getSettingNum("rateRange", 1.02)));
+        ttsAudio.onended = playNext;
+        ttsAudio.onerror = playNext;
+        const p = ttsAudio.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      };
+
+      playNext();
+    } catch (_) {}
+  }
+
+  async function speakFromVds(msg) {
+    const base = String(state.apiBase || API_BASE_DEFAULT).replace(/\/+$/, "");
+    const headers = { "Content-Type": "application/json" };
+    if (state.apiKey) headers["X-API-Key"] = state.apiKey;
+    const personaEl = $("voicePersona");
+    const voice = (personaEl && personaEl.value === "aura") ? "tr-TR-EmelNeural" : "tr-TR-AhmetNeural";
+    const rateNum = getSettingNum("rateRange", 1.02);
+    const pct = Math.round((rateNum - 1) * 100);
+    const rate = (pct >= 0 ? "+" : "") + pct + "%";
+
+    const res = await fetch(base + "/api/tts", {
+      method: "POST",
+      headers: headers,
+      body: JSON.stringify({ text: msg, voice: voice, rate: rate })
+    });
+    if (!res.ok) throw new Error("TTS HTTP " + res.status);
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    if (ttsAudio) {
+      try { ttsAudio.pause(); } catch (_) {}
+    }
+    ttsAudio = new Audio(objUrl);
+    ttsAudio.onplay = function () { setCoreState("speaking", true); };
+    ttsAudio.onended = function () {
+      setCoreState("speaking", false);
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+    };
+    ttsAudio.onerror = function () {
+      setCoreState("speaking", false);
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      speakAudioFallback(msg);
+    };
+    await ttsAudio.play();
+  }
+
+  function speakNativeFallback(msg) {
+    speakFromVds(msg).catch(function () {
+      try {
+        const cap = window.Capacitor;
+        const tts = cap && cap.Plugins && (cap.Plugins.TextToSpeech || cap.Plugins.TTS);
+        if (tts && typeof tts.speak === "function") {
+          tts.speak({ text: msg, lang: "tr-TR", rate: getSettingNum("rateRange", 1.02) })
+            .catch(function () { speakAudioFallback(msg); });
+          return;
+        }
+      } catch (_) {}
+      speakAudioFallback(msg);
+    });
+  }
+
   function speak(text) {
     const raw = String(text || "").trim();
     const msg = norm(raw).indexOf("tabii ki haşmetlim") === 0 ? raw : (PREFIX + " " + raw).trim();
@@ -464,26 +541,6 @@
     showReply(msg);
     log("Asistan: " + msg);
     speakNativeFallback(msg);
-
-    if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
-      try {
-        window.speechSynthesis.resume();
-        window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(msg);
-        u.lang = "tr-TR";
-        u.rate = getSettingNum("rateRange", 1.02);
-        u.pitch = getSettingNum("pitchRange", 1.05);
-        const v = pickVoice();
-        if (v) u.voice = v;
-        u.onstart = function () { setCoreState("speaking", true); };
-        u.onend = function () { setCoreState("speaking", false); };
-        u.onerror = function () { setCoreState("speaking", false); };
-        window.speechSynthesis.speak(u);
-        setTimeout(function () {
-          try { if (window.speechSynthesis.paused) window.speechSynthesis.resume(); } catch (_) {}
-        }, 120);
-      } catch (_) {}
-    }
     return msg;
   }
 
