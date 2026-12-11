@@ -7,12 +7,29 @@
   const API_BASE_DEFAULT = "http://93.177.102.148:5000";
   const API_KEY_DEFAULT = "titan1234";
   const PREFIX = "Tabii ki haşmetlim.";
+  const SENT_STORAGE_KEY = "titan_wa_sent_ids_v1";
 
   function lsGet(k, d) {
     try { const v = localStorage.getItem(k); return (v === null || v === "") ? d : v; } catch (_) { return d; }
   }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
   function $(id) { return document.getElementById(id); }
+
+  function loadLocalSentSet() {
+    try {
+      const arr = JSON.parse(lsGet(SENT_STORAGE_KEY, "[]"));
+      return new Set(Array.isArray(arr) ? arr.map(String) : []);
+    } catch (_) {
+      return new Set();
+    }
+  }
+  function saveLocalSentSet(setObj) {
+    try {
+      lsSet(SENT_STORAGE_KEY, JSON.stringify(Array.from(setObj).slice(-1000)));
+    } catch (_) {}
+  }
+
+  const localSentSet = loadLocalSentSet();
 
   const state = {
     apiBase: lsGet("titan_api_base", API_BASE_DEFAULT),
@@ -21,6 +38,9 @@
     orders: [],
     summary: {},
     category: "all",
+    dateFrom: "",
+    dateTo: "",
+    datePreset: "",
     lastReply: "",
     selectedOrder: null,
     loading: false,
@@ -58,12 +78,12 @@
   };
 
   const DEMO_ORDERS = [
-    { siparis_no: "1001", musteri: "Ahmet Yılmaz", telefon: "05321112233", kp: "KP10000001", durum: "Kargoya verildi", tarih: "2026-12-10" },
-    { siparis_no: "1002", musteri: "Ayşe Demir", telefon: "05334445566", kp: "KP10000002", durum: "Teslim edildi", tarih: "2026-12-09" },
-    { siparis_no: "1003", musteri: "Mehmet Kaya", telefon: "05357778899", kp: "KP10000003", durum: "Şubede bekliyor", tarih: "2026-12-08" },
+    { siparis_no: "1001", musteri: "Ahmet Yılmaz", telefon: "05321112233", kp: "KP10000001", durum: "Kargoya verildi", tarih: "2026-12-12" },
+    { siparis_no: "1002", musteri: "Ayşe Demir", telefon: "05334445566", kp: "KP10000002", durum: "Teslim edildi", tarih: "2026-12-11" },
+    { siparis_no: "1003", musteri: "Mehmet Kaya", telefon: "05357778899", kp: "KP10000003", durum: "Şubede bekliyor", tarih: "2026-12-12" },
     { siparis_no: "1004", musteri: "Fatma Çelik", telefon: "05361239876", kp: "KP10000004", durum: "Hazırlanıyor", tarih: "2026-12-11" },
-    { siparis_no: "1005", musteri: "Ali Şahin", telefon: "05421234567", kp: "KP10000005", durum: "Köy dağıtımında", tarih: "2026-12-07" },
-    { siparis_no: "1006", musteri: "Zeynep Arslan", telefon: "05439876543", kp: "KP10000006", durum: "Bekleniyor", tarih: "2026-12-11" }
+    { siparis_no: "1005", musteri: "Ali Şahin", telefon: "05421234567", kp: "KP10000005", durum: "Köy dağıtımında", tarih: "2026-12-10" },
+    { siparis_no: "1006", musteri: "Zeynep Arslan", telefon: "05439876543", kp: "KP10000006", durum: "Bekleniyor", tarih: "2026-12-12" }
   ];
 
   /* ---------- Yardimcilar ---------- */
@@ -90,12 +110,25 @@
     const d = new Date();
     return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
   }
+  function localDateOffsetIso(daysOffset) {
+    const d = new Date();
+    d.setDate(d.getDate() + (daysOffset || 0));
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
 
   function getNo(o) { return String(o.siparis_no ?? o.id ?? o.no ?? o.order_no ?? "").trim(); }
   function getAd(o) { return String(o.musteri ?? o.customer ?? o.alici_adi ?? "Müşterimiz").trim(); }
-  function getKp(o) { return String(o.kp ?? o.kargo_no ?? o.kargo_takip_no ?? "").trim(); }
+  function getKp(o) {
+    const direct = String(
+      o.kp ?? o.kargo_no ?? o.kargo_takip_no ?? o.takip_no ?? o.barkod ?? ""
+    ).trim();
+    if (direct) return direct;
+    const blob = String(o.durum ?? o.status ?? o.guncel_durum ?? o.aciklama ?? o.not ?? "");
+    const m = blob.match(/\b(KP\d{5,})\b/i);
+    return m ? m[1].toUpperCase() : "";
+  }
   function getDurum(o) { return String(o.durum ?? o.status ?? o.guncel_durum ?? "").trim(); }
-  function getTarih(o) { return String(o.tarih ?? o.date ?? o.created_at ?? "").trim(); }
+  function getTarih(o) { return String(o.tarih ?? o.date ?? o.created_at ?? o.siparis_tarihi ?? "").trim(); }
   function getTel10(o) {
     const d = String(o.telefon ?? o.phone ?? "").replace(/\D/g, "");
     if (d.startsWith("90") && d.length === 12) return d.slice(2);
@@ -103,8 +136,18 @@
     return d;
   }
   function isSent(o) {
+    const no = getNo(o);
+    if (no && localSentSet.has(no)) return true;
     const v = String(o.whatsapp_durumu ?? o.wa_durum ?? "").toLowerCase().trim();
     return v === "gönderildi" || v === "gonderildi" || v === "sent" || o.wa_sent === true || o.wa_sent === 1;
+  }
+  function markLocalSent(o) {
+    const no = getNo(o);
+    if (no) {
+      localSentSet.add(no);
+      saveLocalSentSet(localSentSet);
+    }
+    if (o) o.whatsapp_durumu = "Gönderildi";
   }
   function toIso(str) {
     const s = String(str || "");
@@ -149,15 +192,32 @@
     });
     return c;
   }
+  function countByDayIso(isoDay) {
+    if (!isoDay) return 0;
+    return state.orders.filter(function (o) {
+      if (isSent(o)) return false;
+      return toIso(getTarih(o)) === isoDay;
+    }).length;
+  }
   function getFilteredOrders() {
     const sEl = $("searchInput");
     const dEl = $("dateFilterInput");
     const q = sEl ? String(sEl.value || "").toLowerCase().trim() : "";
-    const d = dEl ? String(dEl.value || "").trim() : "";
+    const singleDay = dEl ? String(dEl.value || "").trim() : "";
+    const fromDay = state.dateFrom || "";
+    const toDay = state.dateTo || "";
+
     return state.orders.filter(function (o) {
       if (isSent(o)) return false;
       if (!matchesView(o, state.category)) return false;
-      if (d && toIso(getTarih(o)) !== d) return false;
+      const oIso = toIso(getTarih(o));
+      if (fromDay || toDay) {
+        if (!oIso) return false;
+        if (fromDay && oIso < fromDay) return false;
+        if (toDay && oIso > toDay) return false;
+      } else if (singleDay) {
+        if (oIso !== singleDay) return false;
+      }
       if (!q) return true;
       const hay = (getNo(o) + " " + getAd(o) + " " + getKp(o) + " " + getTel10(o) + " " + getDurum(o)).toLowerCase();
       return hay.indexOf(q) >= 0;
@@ -214,10 +274,12 @@
     const ad = getAd(order);
     const kp = getKp(order);
     const cat = getCat(order);
-    const kpLine = kp ? "Takip No: " + kp + "\n" : "";
+    const kpLine = "Takip Kodu: " + (kp || "Henüz atanmadı") + "\n";
+
     if (cat === "teslim_edildi") {
       return "Merhaba " + ad + ",\n\n" +
         "Titan Kılıf Shop siparişiniz teslim edilmiştir. Güle güle kullanın!\n\n" +
+        kpLine +
         "Ürünümüzden memnun kaldıysanız bizi Instagram'da takip edip yorum bırakırsanız çok seviniriz.\n" +
         "Instagram: https://instagram.com/titankilifshop\n\n" +
         "Titan Kılıf Shop";
@@ -244,34 +306,31 @@
 
   async function callApi(path, method, body) {
     method = method || "GET";
-    const url = String(state.apiBase).replace(/\/+$/, "") + path;
+    const url = String(state.apiBase || API_BASE_DEFAULT).replace(/\/+$/, "") + path;
     const headers = { "Content-Type": "application/json" };
     if (state.apiKey) headers["X-API-Key"] = state.apiKey;
-
-    const cap = window.Capacitor;
-    const http = cap && cap.Plugins && cap.Plugins.CapacitorHttp;
-    if (http && typeof http.request === "function") {
-      try {
-        const opts = { url: url, method: method, headers: headers, connectTimeout: 10000, readTimeout: 15000 };
-        if (body) opts.data = body;
-        const r = await http.request(opts);
-        if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status);
-        return typeof r.data === "string" ? safeParse(r.data) : (r.data || {});
-      } catch (err) {
-        if (err && String(err.message || "").indexOf("HTTP ") === 0) throw err;
-      }
-    }
 
     const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
     const timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 15000) : null;
     try {
       const opts2 = { method: method, headers: headers };
-      if (body) opts2.body = JSON.stringify(body);
+      if (body && method !== "GET") opts2.body = JSON.stringify(body);
       if (ctrl) opts2.signal = ctrl.signal;
       const res = await fetch(url, opts2);
       if (!res.ok) throw new Error("HTTP " + res.status);
       const txt = await res.text();
       return txt ? safeParse(txt) : {};
+    } catch (fetchErr) {
+      const cap = window.Capacitor;
+      const http = cap && cap.Plugins && cap.Plugins.CapacitorHttp;
+      if (http && typeof http.request === "function") {
+        const opts = { url: url, method: method, headers: headers, connectTimeout: 10000, readTimeout: 15000 };
+        if (body && method !== "GET") opts.data = body;
+        const r = await http.request(opts);
+        if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status);
+        return typeof r.data === "string" ? safeParse(r.data) : (r.data || {});
+      }
+      throw fetchErr;
     } finally {
       if (timer) clearTimeout(timer);
     }
@@ -280,6 +339,7 @@
   async function markWaSent(order) {
     const no = getNo(order);
     if (!no) throw new Error("Sipariş no yok");
+    markLocalSent(order);
     if (state.demo) return;
     await callApi("/api/orders/" + encodeURIComponent(no) + "/wa-sent", "POST");
   }
@@ -387,14 +447,27 @@
     else toast(msg, 4000);
   }
 
+  function speakNativeFallback(msg) {
+    try {
+      const cap = window.Capacitor;
+      const tts = cap && cap.Plugins && (cap.Plugins.TextToSpeech || cap.Plugins.TTS);
+      if (tts && typeof tts.speak === "function") {
+        tts.speak({ text: msg, lang: "tr-TR", rate: getSettingNum("rateRange", 1.02) }).catch(function () {});
+      }
+    } catch (_) {}
+  }
+
   function speak(text) {
     const raw = String(text || "").trim();
     const msg = norm(raw).indexOf("tabii ki haşmetlim") === 0 ? raw : (PREFIX + " " + raw).trim();
     state.lastReply = msg;
     showReply(msg);
     log("Asistan: " + msg);
+    speakNativeFallback(msg);
+
     if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
       try {
+        window.speechSynthesis.resume();
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(msg);
         u.lang = "tr-TR";
@@ -406,6 +479,9 @@
         u.onend = function () { setCoreState("speaking", false); };
         u.onerror = function () { setCoreState("speaking", false); };
         window.speechSynthesis.speak(u);
+        setTimeout(function () {
+          try { if (window.speechSynthesis.paused) window.speechSynthesis.resume(); } catch (_) {}
+        }, 120);
       } catch (_) {}
     }
     return msg;
@@ -414,7 +490,18 @@
   function answerVoice(q) {
     const t = norm(q);
     const c = counts();
+    const todayIso = localDateOffsetIso(0);
+    const yestIso = localDateOffsetIso(-1);
+    const todayCnt = countByDayIso(todayIso);
+    const yestCnt = countByDayIso(yestIso);
+
     if (t.indexOf("tekrar") >= 0) return speak(state.lastReply || "Hazırım.");
+    if (t.indexOf("bugün") >= 0 || t.indexOf("bugun") >= 0) {
+      return speak("Bugün tarihli " + todayCnt + " sipariş bulunuyor.");
+    }
+    if (t.indexOf("dün") >= 0 || t.indexOf("dun") >= 0) {
+      return speak("Dün tarihli " + yestCnt + " sipariş bulunuyor.");
+    }
     if (t.indexOf("iade") >= 0 && t.indexOf("risk") >= 0) {
       const n = sumNum("iade_riski", c.iade_risk);
       return speak(n > 0 ? n + " iade riskli sipariş bulunuyor." : "İade riskli sipariş bulunmuyor.");
@@ -431,7 +518,7 @@
     if (t.indexOf("teslim") >= 0) return speak(c.teslim_edildi + " teslim edilmiş sipariş için mesaj bekliyor.");
     if (t.indexOf("iade") >= 0) return speak(c.iade + " iade siparişi bulunuyor.");
     if (t.indexOf("bekle") >= 0 || t.indexOf("mesaj") >= 0) return speak(c.all + " siparişte mesaj bekliyor.");
-    return speak("Toplam " + sumNum("total", state.orders.length) + " sipariş bulunuyor.");
+    return speak("Toplam " + sumNum("total", state.orders.length) + " sipariş bulunuyor. Bugün " + todayCnt + ", dün " + yestCnt + " sipariş var.");
   }
 
   let recog = null;
@@ -482,7 +569,7 @@
       m.innerHTML = '<div class="tt-modal-box glass">' +
         '<div class="tt-mrow" style="justify-content:space-between"><strong>Asistana sor</strong>' +
         '<button type="button" class="btn" id="ttAskClose">X</button></div>' +
-        '<p class="tt-hint">Bu cihazda ses tanıma yok. Sorunu yaz: kaç sipariş, sorunlu var mı, iade riski...</p>' +
+        '<p class="tt-hint">Bugün kaç sipariş, dün kaç sipariş, sorunlu var mı, iade riski...</p>' +
         '<input id="ttAskInput" class="input" type="text" placeholder="Sorunu yaz">' +
         '<button type="button" class="btn primary" id="ttAskGo" style="width:100%">Sor</button></div>';
       document.body.appendChild(m);
@@ -515,21 +602,26 @@
 
   /* ---------- Tarama / Rapor ---------- */
   function triggerScan(mode) {
-    const label = mode === "tam" ? "Tam tarama" : "Hızlı tarama";
+    const m = mode === "tam" ? "tam" : "hizli";
+    const label = m === "tam" ? "Tam tarama" : "Hızlı tarama";
     if (state.demo) { speak(label + " başlatıldı. Demo modunda gerçek tarama yapılmaz."); return; }
-    callApi("/api/run-bot", "POST", { mode: mode }).then(function () {
-      speak(label + " başlatıldı.");
-      setTimeout(function () { loadData(false); }, 8000);
+    callApi("/api/run-bot", "POST", { mode: m, tip: m }).then(function (r) {
+      const msg = (r && (r.mesaj || r.message)) || (label + " başlatıldı.");
+      speak(msg);
+      setTimeout(function () { loadData(false); }, 6000);
     }).catch(function (err) {
-      log("Tarama hatası: " + (err && err.message ? err.message : "ağ"));
-      speak("Taramayı başlatamadım, bağlantıyı kontrol edin.");
+      const errMsg = err && err.message ? err.message : "ağ hatası";
+      log("Tarama hatası (" + m + "): " + errMsg);
+      toast("Tarama başlatılamadı: " + errMsg, 3200);
+      speak("Taramayı başlatamadım, VDS bağlantısını kontrol edin.");
     });
   }
   function stopBot() {
     if (state.demo) { speak("Tarama durduruldu."); return; }
-    callApi("/api/stop-bot", "POST").then(function () {
-      speak("Tarama durduruldu.");
-    }).catch(function () {
+    callApi("/api/stop-bot", "POST", {}).then(function (r) {
+      speak((r && (r.mesaj || r.message)) || "Tarama durduruldu.");
+    }).catch(function (err) {
+      log("Durdurma hatası: " + (err && err.message ? err.message : "ağ"));
       speak("Durdurma isteği gönderilemedi.");
     });
   }
@@ -537,10 +629,12 @@
 
   function readMorningBrief() {
     const c = counts();
+    const todayCnt = countByDayIso(localDateOffsetIso(0));
+    const yestCnt = countByDayIso(localDateOffsetIso(-1));
     speak("Günaydın. Toplam " + sumNum("total", state.orders.length) + " sipariş var. " +
+      "Bugün " + todayCnt + ", dün " + yestCnt + " sipariş bulunuyor. " +
       sumNum("yola_cikan", c.kargoda) + " tanesi yolda, " +
       sumNum("sorunlu", c.sorunlu) + " sorunlu, " +
-      sumNum("iade_riski", c.iade_risk) + " iade riskli. " +
       c.all + " siparişte mesaj bekliyor.");
   }
 
@@ -595,7 +689,7 @@
     loadData(false);
   }
 
-  /* ---------- Tema ---------- */
+  /* ---------- Tema & Gokyuzu ---------- */
   function setTheme(name) {
     const root = document.documentElement;
     if (!name || name === "cyan") root.removeAttribute("data-theme");
@@ -604,6 +698,62 @@
     document.querySelectorAll(".theme-card").forEach(function (b) {
       b.classList[b.getAttribute("data-theme-val") === (name || "cyan") ? "add" : "remove"]("active");
     });
+  }
+
+  function initStarrySky() {
+    if ($("ttSkyCanvas")) return;
+    const canvas = document.createElement("canvas");
+    canvas.id = "ttSkyCanvas";
+    canvas.setAttribute("aria-hidden", "true");
+    document.body.insertBefore(canvas, document.body.firstChild);
+    const ctx = canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return;
+
+    let w = 0, h = 0;
+    const stars = [];
+    function resize() {
+      w = canvas.width = window.innerWidth || 360;
+      h = canvas.height = window.innerHeight || 640;
+      if (!stars.length) {
+        for (let i = 0; i < 85; i++) {
+          stars.push({
+            x: Math.random() * w,
+            y: Math.random() * h,
+            r: Math.random() * 1.5 + 0.4,
+            a: Math.random(),
+            da: (Math.random() * 0.015 + 0.004) * (Math.random() < 0.5 ? 1 : -1),
+            vy: Math.random() * 0.14 + 0.03
+          });
+        }
+      }
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    function draw() {
+      ctx.clearRect(0, 0, w, h);
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, "rgba(3, 8, 20, 0.92)");
+      grad.addColorStop(0.55, "rgba(6, 15, 34, 0.88)");
+      grad.addColorStop(1, "rgba(3, 9, 18, 0.95)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      for (let i = 0; i < stars.length; i++) {
+        const s = stars[i];
+        s.a += s.da;
+        if (s.a > 1) { s.a = 1; s.da *= -1; }
+        if (s.a < 0.15) { s.a = 0.15; s.da *= -1; }
+        s.y += s.vy;
+        if (s.y > h) { s.y = 0; s.x = Math.random() * w; }
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(226, 244, 255, " + s.a.toFixed(2) + ")";
+        ctx.fill();
+      }
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
   }
 
   /* ---------- Ayarlar ---------- */
@@ -670,6 +820,37 @@
     if (el) el.textContent = String(val);
   }
 
+  function setDatePreset(preset) {
+    state.datePreset = preset;
+    const dEl = $("dateFilterInput");
+    const fEl = $("dateFromInput");
+    const tEl = $("dateToInput");
+
+    if (preset === "today") {
+      const iso = localDateOffsetIso(0);
+      state.dateFrom = iso;
+      state.dateTo = iso;
+      if (dEl) dEl.value = iso;
+      if (fEl) fEl.value = iso;
+      if (tEl) tEl.value = iso;
+    } else if (preset === "yesterday") {
+      const iso = localDateOffsetIso(-1);
+      state.dateFrom = iso;
+      state.dateTo = iso;
+      if (dEl) dEl.value = iso;
+      if (fEl) fEl.value = iso;
+      if (tEl) tEl.value = iso;
+    } else {
+      state.datePreset = "";
+      state.dateFrom = "";
+      state.dateTo = "";
+      if (dEl) dEl.value = "";
+      if (fEl) fEl.value = "";
+      if (tEl) tEl.value = "";
+    }
+    renderOrders();
+  }
+
   function renderStats() {
     const s = state.summary || {};
     const c = counts();
@@ -682,21 +863,80 @@
     setText("q-risk", c.iade_risk);
     setText("q-teslim", c.teslim_edildi);
     setText("q-iade", c.iade);
+
+    const todayCnt = countByDayIso(localDateOffsetIso(0));
+    const yestCnt = countByDayIso(localDateOffsetIso(-1));
+    setText("dayTodayBtn", "Bugün (" + todayCnt + ")");
+    setText("dayYestBtn", "Dün (" + yestCnt + ")");
+  }
+
+  function ensureQuickVoiceDayButtons() {
+    const rep = $("assistantReply");
+    if (!rep || $("quickDayRow")) return;
+    const row = document.createElement("div");
+    row.id = "quickDayRow";
+    row.className = "tt-quickdays";
+    row.innerHTML =
+      '<button type="button" class="chip" id="qTodayBtn">Bugün kaç sipariş?</button>' +
+      '<button type="button" class="chip" id="qYestBtn">Dün kaç sipariş?</button>';
+    rep.insertAdjacentElement("afterend", row);
+    $("qTodayBtn").addEventListener("click", function () { answerVoice("bugün kaç sipariş"); });
+    $("qYestBtn").addEventListener("click", function () { answerVoice("dün kaç sipariş"); });
   }
 
   function ensureQueueTools() {
     if ($("catBar")) return;
     const dateEl = $("dateFilterInput");
     if (!dateEl) return;
+
+    const rangeBox = document.createElement("div");
+    rangeBox.id = "ttDateRangeBox";
+    rangeBox.className = "tt-daterange";
+    rangeBox.innerHTML =
+      '<div class="tt-daypresets">' +
+      '<button type="button" class="chip" id="dayTodayBtn">Bugün</button>' +
+      '<button type="button" class="chip" id="dayYestBtn">Dün</button>' +
+      '<button type="button" class="chip" id="dayClearBtn">Tarihi Sıfırla</button>' +
+      '</div>' +
+      '<div class="tt-rangeinputs">' +
+      '<label class="tt-rlbl">Başlangıç <input type="date" class="input" id="dateFromInput"></label>' +
+      '<label class="tt-rlbl">Bitiş <input type="date" class="input" id="dateToInput"></label>' +
+      '</div>';
+
     const bar = document.createElement("div");
     bar.id = "catBar";
     bar.className = "tt-cats";
+
     const row = document.createElement("div");
     row.className = "tt-waitrow";
     row.innerHTML = '<span id="waitLbl" class="tt-wait">Bekleyen: 0</span>' +
       '<button type="button" class="btn primary" id="markAllBtn">Tümüne Mesaj Attım</button>';
-    dateEl.insertAdjacentElement("afterend", bar);
+
+    dateEl.insertAdjacentElement("afterend", rangeBox);
+    rangeBox.insertAdjacentElement("afterend", bar);
     bar.insertAdjacentElement("afterend", row);
+
+    $("dayTodayBtn").addEventListener("click", function () { setDatePreset("today"); });
+    $("dayYestBtn").addEventListener("click", function () { setDatePreset("yesterday"); });
+    $("dayClearBtn").addEventListener("click", function () { setDatePreset(""); });
+
+    $("dateFromInput").addEventListener("change", function () {
+      state.datePreset = "";
+      state.dateFrom = this.value || "";
+      renderOrders();
+    });
+    $("dateToInput").addEventListener("change", function () {
+      state.datePreset = "";
+      state.dateTo = this.value || "";
+      renderOrders();
+    });
+    dateEl.addEventListener("change", function () {
+      state.datePreset = "";
+      state.dateFrom = this.value || "";
+      state.dateTo = this.value || "";
+      renderOrders();
+    });
+
     bar.addEventListener("click", function (e) {
       const b = e.target.closest("[data-c]");
       if (!b) return;
@@ -723,6 +963,9 @@
     }
     const list = getFilteredOrders();
     setText("waitLbl", "Bekleyen: " + list.length);
+    setText("dayTodayBtn", "Bugün (" + countByDayIso(localDateOffsetIso(0)) + ")");
+    setText("dayYestBtn", "Dün (" + countByDayIso(localDateOffsetIso(-1)) + ")");
+
     const listEl = $("ordersList");
     if (!listEl) return;
     if (!list.length) {
@@ -731,7 +974,8 @@
     }
     let html = list.slice(0, 150).map(function (o) {
       const no = getNo(o);
-      const sub = [getKp(o), getTel10(o), getTarih(o)].filter(Boolean).join(" - ");
+      const kp = getKp(o);
+      const sub = [kp ? ("KP: " + kp) : "", getTel10(o), getTarih(o)].filter(Boolean).join(" • ");
       return '<div class="order-item"><div style="min-width:0;flex:1">' +
         '<div class="tt-ot">' + esc(no) + " - " + esc(getAd(o)) + "</div>" +
         '<div class="tt-os">' + esc(sub) + "</div></div>" +
@@ -769,6 +1013,7 @@
       hs.innerHTML = '<div class="tt-kv"><span>Bağlantı</span><b>' + conn + "</b></div>" +
         '<div class="tt-kv"><span>Mod</span><b>' + (state.demo ? "Demo" : "Canlı") + "</b></div>" +
         '<div class="tt-kv"><span>Son güncelleme</span><b>' + esc(upd) + "</b></div>" +
+        '<div class="tt-kv"><span>Bugün / Dün</span><b>' + countByDayIso(localDateOffsetIso(0)) + " / " + countByDayIso(localDateOffsetIso(-1)) + "</b></div>" +
         '<div class="tt-kv"><span>Toplam sipariş</span><b>' + esc(sumNum("total", state.orders.length)) + "</b></div>" +
         '<div class="tt-kv"><span>Mesaj bekleyen</span><b>' + c.all + "</b></div>" +
         '<div class="tt-kv"><span>İade riski</span><b>' + esc(sumNum("iade_riski", c.iade_risk)) + "</b></div>" +
@@ -822,18 +1067,16 @@
       if (!ord) return;
       btn.disabled = true;
       btn.textContent = "Kaydediliyor...";
+      const no = getNo(ord);
+      markLocalSent(ord);
+      state.orders = state.orders.filter(function (x) { return getNo(x) !== no; });
       try {
-        await markWaSent(ord);
-        const no = getNo(ord);
-        ord.whatsapp_durumu = "Gönderildi";
-        state.orders = state.orders.filter(function (x) { return getNo(x) !== no; });
-        m.style.display = "none";
-        log("WA gönderildi işaretlendi: #" + no);
-        renderAll();
-        toast("Gönderildi olarak işaretlendi", 2000);
-      } catch (err) {
-        toast("VDS'e bildirilemedi, tekrar deneyin", 3500);
-      }
+        if (!state.demo) await callApi("/api/orders/" + encodeURIComponent(no) + "/wa-sent", "POST");
+      } catch (_) {}
+      m.style.display = "none";
+      log("WA gönderildi işaretlendi: #" + no);
+      renderAll();
+      toast("Gönderildi olarak işaretlendi", 2000);
       btn.disabled = false;
       btn.textContent = "Mesaj Gönderdim";
     });
@@ -872,34 +1115,43 @@
     for (let i = 0; i < list.length; i += 5) {
       const chunk = list.slice(i, i + 5);
       btn.textContent = "İşleniyor " + Math.min(i + 5, list.length) + "/" + list.length;
-      const res = await Promise.allSettled(chunk.map(function (o) { return markWaSent(o); }));
-      res.forEach(function (r, j) {
-        if (r.status === "fulfilled") {
-          ok++;
-          done.add(getNo(chunk[j]));
-          chunk[j].whatsapp_durumu = "Gönderildi";
-        } else {
-          fail++;
+      for (let j = 0; j < chunk.length; j++) {
+        const o = chunk[j];
+        const no = getNo(o);
+        done.add(no);
+        markLocalSent(o);
+        ok++;
+        if (!state.demo) {
+          try {
+            await callApi("/api/orders/" + encodeURIComponent(no) + "/wa-sent", "POST");
+          } catch (_) {
+            fail++;
+          }
         }
-      });
+      }
     }
     state.orders = state.orders.filter(function (o) { return !done.has(getNo(o)); });
     btn.disabled = false;
     btn.textContent = "Tümüne Mesaj Attım";
-    log("Toplu işaretleme: " + ok + " başarılı, " + fail + " hatalı");
+    log("Toplu işaretleme: " + ok + " işaretlendi, " + fail + " sunucu hatası");
     renderAll();
-    if (fail) speak(ok + " sipariş gönderildi olarak işaretlendi, " + fail + " tanesi bildirilemedi ve listede kaldı.");
-    else speak(ok + " sipariş gönderildi olarak işaretlendi. Mesaj bekleyen diğer siparişler listede kaldı.");
+    speak(ok + " sipariş gönderildi olarak işaretlendi. Mesaj bekleyen diğer siparişler listede kaldı.");
   }
 
-  /* ---------- Stil ---------- */
+  /* ---------- Stil & Cam Gokyuzu ---------- */
   function injectStyles() {
     if ($("ttStyles")) return;
     const st = document.createElement("style");
     st.id = "ttStyles";
     st.textContent = [
+      "#ttSkyCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;}",
+      ".glass,.card,.panel,.view,.modal-content,.tt-modal-box,.bottom-nav,.nav-bar{background:rgba(9,20,38,0.46) !important;backdrop-filter:blur(12px) saturate(135%) !important;-webkit-backdrop-filter:blur(12px) saturate(135%) !important;border-color:rgba(125,211,252,0.22) !important;}",
       ".tt-cats{display:flex;flex-wrap:wrap;gap:6px;}",
       ".chip.on{border-color:var(--accent);color:var(--accent);box-shadow:0 0 12px var(--accent-glow);}",
+      ".tt-quickdays,.tt-daypresets{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;}",
+      ".tt-daterange{margin:8px 0;}",
+      ".tt-rangeinputs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;}",
+      ".tt-rlbl{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted);}",
       ".tt-waitrow{display:flex;justify-content:space-between;align-items:center;gap:8px;}",
       ".tt-wait{font-size:12px;font-weight:800;color:var(--muted);font-family:var(--font-mono);}",
       ".tt-ot{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}",
@@ -908,15 +1160,15 @@
       ".tt-st{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
       ".tt-empty{padding:16px;text-align:center;color:var(--muted);font-size:12px;}",
       ".tt-barlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;}",
-      ".tt-track{height:8px;border-radius:999px;background:rgba(255,255,255,0.07);overflow:hidden;}",
+      ".tt-track{height:8px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;}",
       ".tt-fill{height:100%;border-radius:999px;}",
-      ".tt-kv{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);}",
+      ".tt-kv{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.08);}",
       ".tt-kv span{color:var(--muted);}",
-      ".tt-modal{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.82);z-index:99999;display:none;align-items:center;justify-content:center;padding:14px;}",
-      ".tt-modal-box{width:100%;max-width:420px;padding:14px;display:flex;flex-direction:column;gap:10px;max-height:92vh;overflow-y:auto;background:var(--glass-strong);}",
+      ".tt-modal{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(2,8,20,.65);backdrop-filter:blur(6px);z-index:99999;display:none;align-items:center;justify-content:center;padding:14px;}",
+      ".tt-modal-box{width:100%;max-width:420px;padding:14px;display:flex;flex-direction:column;gap:10px;max-height:92vh;overflow-y:auto;background:rgba(8,18,34,0.72) !important;}",
       ".tt-mrow{display:flex;gap:8px;align-items:center;}",
       ".tt-hint{font-size:12px;color:var(--muted);}",
-      "#ttToast{position:fixed;left:14px;right:14px;bottom:96px;z-index:100000;display:none;background:var(--glass-strong);color:var(--text);border:1px solid var(--accent);border-radius:12px;padding:10px 14px;font-size:13px;text-align:center;}"
+      "#ttToast{position:fixed;left:14px;right:14px;bottom:96px;z-index:100000;display:none;background:rgba(8,18,34,0.82);backdrop-filter:blur(10px);color:var(--text);border:1px solid var(--accent);border-radius:12px;padding:10px 14px;font-size:13px;text-align:center;}"
     ].join("\n");
     document.head.appendChild(st);
   }
@@ -939,12 +1191,15 @@
     saveSettings: saveSettings,
     testSpeech: testSpeech,
     toggleDemoMode: toggleDemoMode,
-    renderOrders: renderOrders
+    renderOrders: renderOrders,
+    setDatePreset: setDatePreset
   });
 
   /* ---------- Baslangic ---------- */
   function init() {
     injectStyles();
+    initStarrySky();
+    ensureQuickVoiceDayButtons();
     ensureQueueTools();
     ensureWaModal();
     setTheme(lsGet("titan_theme", "cyan"));
