@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#00f5d4" />
+  <title>TITAN CORE // BKcase_shop</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="glass topbar">
+      <div class="brand">
+        <svg width="38" height="38" viewBox="0 0 64 64" fill="none" aria-label="Titan Core Logo">
+          <polygon points="32,4 56,18 56,46 32,60 8,46 8,18" stroke="currentColor" stroke-width="2.5" style="color:var(--accent)" />
+          <polygon points="32,14 47,23 47,41 32,50 17,41 17,23" stroke="currentColor" stroke-width="1.5" opacity="0.65" style="color:var(--accent-2)" />
+          <circle cx="32" cy="32" r="8" fill="currentColor" style="color:var(--accent)" />
+        </svg>
+        <div>
+          <div class="brand-title">TITAN CORE // BKCASE</div>
+          <div class="brand-sub" id="connStatus">VDS HAZIR • 5000 / 8787</div>
+        </div>
+      </div>
+      <span class="pill"><span class="dot" id="connDot"></span><span id="modeBadge">CANLI</span></span>
+    </header>
+
+    <section class="view active" id="view-home">
+      <div class="glass core-stage">
+        <button class="core-btn" id="coreBtn" onclick="toggleVoice()">
+          <span class="ring"></span>
+          <span class="ring r2"></span>
+          <span class="ring r3"></span>
+          <span class="core-orb" id="coreOrb">KONUŞ</span>
+        </button>
+
+        <div class="voice-bubble" id="assistantReply">
+          Çekirdeğe dokun ve konuş: <b>"Bugün kaç sipariş var?"</b> veya <b>"Sorunlu var mı?"</b> de.
+        </div>
+
+        <div class="chips">
+          <button class="chip" onclick="handleVoiceQuery('Bugün kaç sipariş var?')">Kaç sipariş?</button>
+          <button class="chip" onclick="handleVoiceQuery('Sorunlu var mı?')">Sorunlu var mı?</button>
+          <button class="chip" onclick="handleVoiceQuery('İade riskindekileri aç')">İade riski</button>
+          <button class="chip" onclick="speakLast()">🔊 Tekrar Oku</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="glass stat-card" onclick="openQueue('all')">
+          <div class="stat-label">Toplam</div>
+          <div class="stat-val" id="cnt-total">0</div>
+        </div>
+        <div class="glass stat-card" onclick="openQueue('yola_cikan')">
+          <div class="stat-label">Yola Çıkan</div>
+          <div class="stat-val" id="cnt-yola">0</div>
+        </div>
+        <div class="glass stat-card" onclick="openQueue('sorunlu')">
+          <div class="stat-label">Sorunlu</div>
+          <div class="stat-val" id="cnt-sorunlu" style="color:var(--bad)">0</div>
+        </div>
+      </div>
+
+      <div class="glass section">
+        <div class="section-title">Tarama & Kontrol</div>
+        <div class="cmd-grid">
+          <button class="btn primary" onclick="triggerScan('hizli')">⚡ Hızlı Tarama</button>
+          <button class="btn" onclick="triggerScan('tam')">🔍 Tarama (Tümü)</button>
+          <button class="btn danger" onclick="stopBot()">⏹ Durdur</button>
+          <button class="btn" onclick="refreshAll()">↻ Yenile</button>
+        </div>
+        <div class="cmd-grid-3">
+          <button class="btn" onclick="openQueue('all')">📅 Tarih Filtre</button>
+          <button class="btn" onclick="readMorningBrief()">🌅 Sabah</button>
+          <button class="btn" onclick="exportCsv()">📁 Excel</button>
+        </div>
+      </div>
+
+      <div class="glass section">
+        <div class="section-title">Telegram Komuta Kuyrukları</div>
+        <div class="queue-grid">
+          <button class="queue-btn" onclick="openQueue('yola_cikan')"><span>🚚 Yola Çıkanlar</span><span class="badge" id="q-yola">0</span></button>
+          <button class="queue-btn" onclick="openQueue('sorunlu')"><span>⚠️ Sorunlu</span><span class="badge" id="q-sorunlu">0</span></button>
+          <button class="queue-btn" onclick="openQueue('koy')"><span>🏡 Köy</span><span class="badge" id="q-koy">0</span></button>
+          <button class="queue-btn" onclick="openQueue('iade_riski')"><span>🚨 İade Riski</span><span class="badge" id="q-risk">0</span></button>
+          <button class="queue-btn" onclick="openQueue('teslim')"><span>🎉 Teslim Mesajı</span><span class="badge" id="q-teslim">0</span></button>
+          <button class="queue-btn" onclick="openQueue('iade')"><span>↩️ İade</span><span class="badge" id="q-iade">0</span></button>
+          <button class="queue-btn" onclick="openQueue('all')"><span>📋 Genel</span><span class="badge">TÜMÜ</span></button>
+          <button class="queue-btn" onclick="checkHealth()"><span>🩺 Sağlık</span><span class="badge">OK</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="view-queues">
+      <div class="glass section">
+        <div class="section-title" id="queueHeader">Kuyruk: Genel / Tümü</div>
+        <input class="input" id="searchInput" placeholder="Sipariş no, müşteri adı, telefon veya KP ara..." oninput="renderOrders()" />
+        <input class="input" id="dateFilterInput" type="date" onchange="renderOrders()" />
+        <div id="ordersList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-reports">
+      <div class="glass section">
+        <div class="section-title">Canlı Dağılım Grafikleri</div>
+        <div id="barsBox" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+      <div class="glass section">
+        <div class="section-title">Sistem & Operasyon Özeti</div>
+        <div id="healthStats"></div>
+      </div>
+      <div class="glass section">
+        <div class="section-title">Canlı Log Akışı</div>
+        <div class="log-box" id="logBox"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-settings">
+      <div class="glass section">
+        <div class="section-title">Tema Seçici (6 Fütüristik Tema)</div>
+        <div class="theme-grid" id="themeGrid">
+          <button class="theme-card active" data-theme-val="cyan" onclick="setTheme('cyan')">💎 Cam Göbeği</button>
+          <button class="theme-card" data-theme-val="obsidian" onclick="setTheme('obsidian')">🌑 Obsidian & Buz</button>
+          <button class="theme-card" data-theme-val="crimson" onclick="setTheme('crimson')">🔥 Kızıl Plazma</button>
+          <button class="theme-card" data-theme-val="quantum" onclick="setTheme('quantum')">🔮 Kuantum Mor</button>
+          <button class="theme-card" data-theme-val="emerald" onclick="setTheme('emerald')">🌿 Zümrüt Matris</button>
+          <button class="theme-card" data-theme-val="supernova" onclick="setTheme('supernova')">✨ Altın Süpernova</button>
+        </div>
+      </div>
+
+      <div class="glass section">
+        <div class="section-title">Sesli Asistan Stüdyosu</div>
+        <div class="field">
+          <label>Asistan Karakteri</label>
+          <select class="select" id="voicePersona" onchange="applyPersonaPreset()">
+            <option value="nova">Nova (Akıcı & Net)</option>
+            <option value="atlas">Atlas (Derin & Tok)</option>
+            <option value="aura">Aura (Yumuşak & Hızlı)</option>
+            <option value="jarvis">Jarvis-X (Komuta Tonu)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Cihaz Türkçe Ses Motoru</label>
+          <select class="select" id="deviceVoiceSelect" onchange="saveSettings()"></select>
+        </div>
+        <div class="cmd-grid">
+          <div class="field">
+            <label>Konuşma Hızı</label>
+            <input class="input" id="rateRange" type="range" min="0.7" max="1.4" step="0.02" value="1.02" onchange="saveSettings()" />
+          </div>
+          <div class="field">
+            <label>Ses Tonu</label>
+            <input class="input" id="pitchRange" type="range" min="0.7" max="1.4" step="0.02" value="1.05" onchange="saveSettings()" />
+          </div>
+        </div>
+        <button class="btn primary" onclick="testSpeech()">🎙️ Sesi Test Et</button>
+      </div>
+
+      <div class="glass section">
+        <div class="section-title">VDS & API Bağlantısı</div>
+        <div class="field">
+          <label>VDS Sunucu Adresi (Port 5000)</label>
+          <input class="input" id="apiBaseInput" value="http://93.177.102.148:5000" />
+        </div>
+        <div class="field">
+          <label>API Anahtarı (Opsiyonel)</label>
+          <input class="input" id="apiKeyInput" type="password" placeholder="X-API-Key varsa gir" />
+        </div>
+        <div class="cmd-grid">
+          <button class="btn primary" onclick="saveSettings()">Kaydet & Bağlan</button>
+          <button class="btn" id="demoToggleBtn" onclick="toggleDemoMode()">Mod: Canlı</button>
+        </div>
+      </div>
+    </section>
+
+    <nav class="glass nav">
+      <button class="nav-btn active" data-tab="home" onclick="switchTab('home')">Çekirdek</button>
+      <button class="nav-btn" data-tab="queues" onclick="switchTab('queues')">Kuyruklar</button>
+      <button class="nav-btn" data-tab="reports" onclick="switchTab('reports')">Raporlar</button>
+      <button class="nav-btn" data-tab="settings" onclick="switchTab('settings')">Ayarlar</button>
+    </nav>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
