@@ -457,3 +457,48 @@ async function markWaSent(order) {
     headers: { "Content-Type": "application/json", "X-API-Key": apiKey }
   });
 }
+window.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a");
+    if (!btn) return;
+    const label = (btn.textContent || "").trim().toLowerCase();
+    if (label === "wa" || label.includes("whatsapp")) {
+      setTimeout(() => {
+        const card = btn.closest("[data-order], .order-card, .card, tr, li, div");
+        const txt = card ? card.innerText : "";
+        const noMatch = txt.match(/\b(\d{4,6})\b/);
+        const kpMatch = txt.match(/\b(KP\d+)\b/i);
+        const telMatch = txt.match(/\b(5\d{9})\b/);
+        const order = {
+          siparis_no: noMatch ? noMatch[1] : "",
+          musteri: (txt.split("\n")[0] || "").replace(/^\d+\s*[•·-]\s*/, "").trim() || "Müşterimiz",
+          kp: kpMatch ? kpMatch[1] : "",
+          telefon: telMatch ? telMatch[1] : "",
+          durum: txt
+        };
+        const msg = getWaTemplate(order);
+        const ta = document.querySelector("textarea, [data-wa-msg], .wa-message");
+        if (ta) {
+          ta.value = msg;
+          ta.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        const box = document.querySelector("[data-wa-box], .wa-template-box, .modal-body");
+        if (box && !box.querySelector("#titanWaSentBtn")) {
+          const wrap = document.createElement("div");
+          wrap.style.marginTop = "10px";
+          wrap.innerHTML = `<pre id="titanWaPreview" style="white-space:pre-wrap;font-size:12px;background:#0d171a;padding:10px;border-radius:8px;border:1px solid #1f3a40;">${msg}</pre><button id="titanWaSentBtn" type="button" style="margin-top:8px;width:100%;padding:10px;border-radius:8px;background:#16a34a;color:#fff;font-weight:700;border:none;">✓ Mesaj Gönderdim</button>`;
+          box.appendChild(wrap);
+          wrap.querySelector("#titanWaSentBtn").addEventListener("click", async () => {
+            await markWaSent(order);
+            wrap.querySelector("#titanWaSentBtn").textContent = "✓ Gönderildi Olarak İşaretlendi";
+          });
+        }
+      }, 120);
+    }
+  });
+});
+
+if (typeof window.say === "function") {
+  const _origSay = window.say;
+  window.say = function(t) { return _origSay(speakWithPrefix(t)); };
+}
