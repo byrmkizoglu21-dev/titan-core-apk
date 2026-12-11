@@ -23,13 +23,49 @@ jobs:
           distribution: "temurin"
           java-version: "17"
 
-      - name: Init Capacitor Android app
+      - name: Install dependencies & Add Android
         run: |
-          npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init "Titan Core" "com.titancore.bkcase" --web-dir www
+          npm install
           npx cap add android
           npx cap sync android
+
+      - name: Configure Android Permissions & Cleartext HTTP
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<application /<application android:usesCleartextTraffic="true" /' "$MANIFEST"
+          sed -i '/<uses-permission android:name="android.permission.INTERNET"/a \    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />' "$MANIFEST"
+
+      - name: Generate Titan Core Launcher Icon
+        run: |
+          python3 - << 'EOF'
+          import os, struct, zlib
+          def make_png(w, h):
+              raw = bytearray()
+              cx, cy = w / 2.0, h / 2.0
+              for y in range(h):
+                  raw.append(0)
+                  for x in range(w):
+                      dx, dy = x - cx, y - cy
+                      d = (dx*dx + dy*dy) ** 0.5 / (w * 0.5)
+                      if d < 0.24:
+                          r, g, b, a = 0, 245, 212, 255
+                      elif 0.52 < d < 0.58 or 0.74 < d < 0.79:
+                          r, g, b, a = 0, 187, 249, 255
+                      else:
+                          r, g, b, a = 3, 11, 16, 255
+                      raw.extend((r, g, b, a))
+              def chunk(tag, data):
+                  return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack("!IIBBBBB", w, h, 8, 6, 0, 0, 0)
+              return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + chunk(b"IEND", b"")
+          sizes = {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96, "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}
+          for folder, sz in sizes.items():
+              p = f"android/app/src/main/res/{folder}"
+              os.makedirs(p, exist_ok=True)
+              png = make_png(sz, sz)
+              open(f"{p}/ic_launcher.png", "wb").write(png)
+              open(f"{p}/ic_launcher_round.png", "wb").write(png)
+          EOF
 
       - name: Build Debug APK
         working-directory: android
