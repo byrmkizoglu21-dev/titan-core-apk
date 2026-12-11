@@ -502,3 +502,69 @@ if (typeof window.say === "function") {
   const _origSay = window.say;
   window.say = function(t) { return _origSay(speakWithPrefix(t)); };
 }
+(function () {
+  function ensureTitanModal() {
+    let m = document.getElementById("titanWaModal");
+    if (m) return m;
+    m = document.createElement("div");
+    m.id = "titanWaModal";
+    m.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:99999;display:none;align-items:center;justify-content:center;padding:16px;";
+    m.innerHTML = `<div style="width:100%;max-width:420px;background:#0b1619;color:#e6f7f5;border:1px solid #1e4247;border-radius:14px;padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong id="titanWaTitle">WhatsApp Mesajı</strong>
+        <button id="titanWaClose" type="button" style="background:#16292e;color:#fff;border:none;border-radius:8px;padding:4px 10px;">✕</button>
+      </div>
+      <textarea id="titanWaText" rows="9" style="width:100%;background:#071013;color:#e6f7f5;border:1px solid #1e4247;border-radius:10px;padding:10px;font-size:12px;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <a id="titanWaOpen" target="_blank" style="flex:1;text-align:center;text-decoration:none;background:#0284c7;color:#fff;padding:10px;border-radius:8px;font-weight:700;">WA Aç</a>
+        <button id="titanWaMark" type="button" style="flex:1;background:#16a34a;color:#fff;border:none;border-radius:8px;padding:10px;font-weight:700;">✓ Mesaj Gönderdim</button>
+      </div>
+    </div>`;
+    document.body.appendChild(m);
+    m.querySelector("#titanWaClose").onclick = () => { m.style.display = "none"; };
+    return m;
+  }
+
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a");
+    if (!btn || btn.closest("#titanWaModal")) return;
+    if ((btn.textContent || "").trim().toLowerCase() === "wa") {
+      const card = btn.closest(".order-card, .card, tr, li, div");
+      const txt = card ? card.innerText : "";
+      const noMatch = txt.match(/\b(\d{4,6})\b/);
+      const kpMatch = txt.match(/\b(KP\d+)\b/i);
+      const telMatch = txt.match(/\b(5\d{9})\b/);
+      const order = {
+        siparis_no: noMatch ? noMatch[1] : "",
+        musteri: (txt.split("\n")[0] || "").replace(/^\d+\s*[•·-]\s*/, "").trim() || "Müşterimiz",
+        kp: kpMatch ? kpMatch[1] : "",
+        telefon: telMatch ? telMatch[1] : "",
+        durum: txt
+      };
+      const modal = ensureTitanModal();
+      modal.querySelector("#titanWaTitle").textContent = `#${order.siparis_no} • ${order.musteri}`;
+      modal.querySelector("#titanWaText").value = getWaTemplate(order);
+      const tel = order.telefon ? `90${order.telefon}` : "";
+      const msgEnc = encodeURIComponent(modal.querySelector("#titanWaText").value);
+      modal.querySelector("#titanWaOpen").href = tel ? `https://wa.me/${tel}?text=${msgEnc}` : `https://wa.me/?text=${msgEnc}`;
+      const markBtn = modal.querySelector("#titanWaMark");
+      markBtn.textContent = "✓ Mesaj Gönderdim";
+      markBtn.onclick = async () => {
+        await markWaSent(order);
+        markBtn.textContent = "✓ Gönderildi İşaretlendi";
+      };
+      modal.style.display = "flex";
+    }
+  }, true);
+
+  if ("speechSynthesis" in window && !window._titanPrefixWrapped) {
+    window._titanPrefixWrapped = true;
+    const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+    window.speechSynthesis.speak = function (utt) {
+      if (utt && typeof utt.text === "string" && !utt.text.startsWith("Tabii ki haşmetlim")) {
+        utt.text = `Tabii ki haşmetlim. ${utt.text}`;
+      }
+      return origSpeak(utt);
+    };
+  }
+})();
