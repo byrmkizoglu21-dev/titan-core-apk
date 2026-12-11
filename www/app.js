@@ -8,7 +8,7 @@
   const API_KEY_DEFAULT = "titan1234";
   const PREFIX = "Tabii ki haşmetlim.";
   const SENT_STORAGE_KEY = "titan_wa_sent_ids_v1";
-
+  
   function lsGet(k, d) {
     try { const v = localStorage.getItem(k); return (v === null || v === "") ? d : v; } catch (_) { return d; }
   }
