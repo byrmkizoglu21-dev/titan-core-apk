@@ -1,4 +1,4 @@
-/* Titan Core APK - www/app.js (tam surum) */
+/* Titan Core APK - www/app.js (index.html ile uyumlu tam surum) */
 (function () {
   "use strict";
   if (window.__titanCoreLoaded) { return; }
@@ -12,25 +12,23 @@
     try { const v = localStorage.getItem(k); return (v === null || v === "") ? d : v; } catch (_) { return d; }
   }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+  function $(id) { return document.getElementById(id); }
 
   const state = {
     apiBase: lsGet("titan_api_base", API_BASE_DEFAULT),
     apiKey: lsGet("titan_api_key", API_KEY_DEFAULT),
+    demo: lsGet("titan_demo", "0") === "1",
     orders: [],
     summary: {},
     category: "all",
-    search: "",
-    dateIso: "",
     lastReply: "",
     selectedOrder: null,
-    view: "core",
     loading: false,
     connected: null,
     lastUpdate: null,
-    confirmAll: false
+    confirmAll: false,
+    logs: []
   };
-
-  const refs = { stats: {}, queue: {}, tabs: {}, voiceEl: null, baseColor: "", bound: false };
 
   const CATS = [
     ["all", "Tümü"],
@@ -42,6 +40,30 @@
     ["hazirlaniyor", "Hazırlanıyor"],
     ["iade", "İade"],
     ["iade_risk", "İade Riski"]
+  ];
+  const QUEUE_MAP = {
+    all: "all",
+    yola_cikan: "kargoda",
+    sorunlu: "sorunlu",
+    koy: "koy",
+    iade_riski: "iade_risk",
+    teslim: "teslim_edildi",
+    iade: "iade"
+  };
+  const PERSONAS = {
+    nova: { rate: 1.02, pitch: 1.05 },
+    atlas: { rate: 0.9, pitch: 0.8 },
+    aura: { rate: 1.15, pitch: 1.2 },
+    jarvis: { rate: 0.95, pitch: 0.9 }
+  };
+
+  const DEMO_ORDERS = [
+    { siparis_no: "1001", musteri: "Ahmet Yılmaz", telefon: "05321112233", kp: "KP10000001", durum: "Kargoya verildi", tarih: "2026-12-10" },
+    { siparis_no: "1002", musteri: "Ayşe Demir", telefon: "05334445566", kp: "KP10000002", durum: "Teslim edildi", tarih: "2026-12-09" },
+    { siparis_no: "1003", musteri: "Mehmet Kaya", telefon: "05357778899", kp: "KP10000003", durum: "Şubede bekliyor", tarih: "2026-12-08" },
+    { siparis_no: "1004", musteri: "Fatma Çelik", telefon: "05361239876", kp: "KP10000004", durum: "Hazırlanıyor", tarih: "2026-12-11" },
+    { siparis_no: "1005", musteri: "Ali Şahin", telefon: "05421234567", kp: "KP10000005", durum: "Köy dağıtımında", tarih: "2026-12-07" },
+    { siparis_no: "1006", musteri: "Zeynep Arslan", telefon: "05439876543", kp: "KP10000006", durum: "Bekleniyor", tarih: "2026-12-11" }
   ];
 
   /* ---------- Yardimcilar ---------- */
@@ -64,6 +86,10 @@
     return ["1", "true", "evet", "yes"].indexOf(String(v).toLowerCase()) >= 0;
   }
   function pad2(n) { return n < 10 ? "0" + n : String(n); }
+  function nowStr() {
+    const d = new Date();
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
 
   function getNo(o) { return String(o.siparis_no ?? o.id ?? o.no ?? o.order_no ?? "").trim(); }
   function getAd(o) { return String(o.musteri ?? o.customer ?? o.alici_adi ?? "Müşterimiz").trim(); }
@@ -124,8 +150,10 @@
     return c;
   }
   function getFilteredOrders() {
-    const q = state.search.toLowerCase().trim();
-    const d = state.dateIso;
+    const sEl = $("searchInput");
+    const dEl = $("dateFilterInput");
+    const q = sEl ? String(sEl.value || "").toLowerCase().trim() : "";
+    const d = dEl ? String(dEl.value || "").trim() : "";
     return state.orders.filter(function (o) {
       if (isSent(o)) return false;
       if (!matchesView(o, state.category)) return false;
@@ -134,6 +162,50 @@
       const hay = (getNo(o) + " " + getAd(o) + " " + getKp(o) + " " + getTel10(o) + " " + getDurum(o)).toLowerCase();
       return hay.indexOf(q) >= 0;
     });
+  }
+  function sumNum(key, fallback) {
+    const v = (state.summary || {})[key];
+    return (v === undefined || v === null || v === "") ? fallback : v;
+  }
+
+  /* ---------- Log / Toast ---------- */
+  function log(msg) {
+    state.logs.unshift("[" + nowStr() + "] " + msg);
+    if (state.logs.length > 60) state.logs.length = 60;
+    const box = $("logBox");
+    if (box) box.innerHTML = state.logs.map(function (l) { return "<div>" + esc(l) + "</div>"; }).join("");
+  }
+
+  let toastTimer = null;
+  function toast(msg, ms) {
+    let el = $("ttToast");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "ttToast";
+      document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.style.display = "block";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.style.display = "none"; }, ms || 2800);
+  }
+
+  function copyToClipboard(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(function () {});
+      }
+    } catch (_) {}
+    try {
+      const t = document.createElement("textarea");
+      t.value = text;
+      t.style.position = "fixed";
+      t.style.opacity = "0";
+      document.body.appendChild(t);
+      t.select();
+      document.execCommand("copy");
+      document.body.removeChild(t);
+    } catch (_) {}
   }
 
   /* ---------- Mesaj sablonlari ---------- */
@@ -167,47 +239,14 @@
       "Titan Kılıf Shop";
   }
 
-  /* ---------- Pano / Toast ---------- */
-  function copyToClipboard(text) {
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).catch(function () {});
-      }
-    } catch (_) {}
-    try {
-      const t = document.createElement("textarea");
-      t.value = text;
-      t.style.position = "fixed";
-      t.style.opacity = "0";
-      document.body.appendChild(t);
-      t.select();
-      document.execCommand("copy");
-      document.body.removeChild(t);
-    } catch (_) {}
-  }
-
-  let toastTimer = null;
-  function toast(msg, ms) {
-    let el = document.getElementById("titanToast");
-    if (!el) {
-      el = document.createElement("div");
-      el.id = "titanToast";
-      el.setAttribute("data-titan-ui", "1");
-      document.body.appendChild(el);
-    }
-    el.textContent = msg;
-    el.style.display = "block";
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { el.style.display = "none"; }, ms || 2800);
-  }
-
   /* ---------- API ---------- */
   function safeParse(s) { try { return JSON.parse(s); } catch (_) { return {}; } }
 
   async function callApi(path, method, body) {
     method = method || "GET";
     const url = String(state.apiBase).replace(/\/+$/, "") + path;
-    const headers = { "Content-Type": "application/json", "X-API-Key": state.apiKey };
+    const headers = { "Content-Type": "application/json" };
+    if (state.apiKey) headers["X-API-Key"] = state.apiKey;
 
     const cap = window.Capacitor;
     const http = cap && cap.Plugins && cap.Plugins.CapacitorHttp;
@@ -220,7 +259,6 @@
         return typeof r.data === "string" ? safeParse(r.data) : (r.data || {});
       } catch (err) {
         if (err && String(err.message || "").indexOf("HTTP ") === 0) throw err;
-        /* ag hatasi: normal fetch ile dene */
       }
     }
 
@@ -242,12 +280,22 @@
   async function markWaSent(order) {
     const no = getNo(order);
     if (!no) throw new Error("Sipariş no yok");
+    if (state.demo) return;
     await callApi("/api/orders/" + encodeURIComponent(no) + "/wa-sent", "POST");
   }
 
-  function setConnText(ok) {
-    const el = document.querySelector("#connStatus, #titanConnText");
-    if (el) el.textContent = ok ? "BAĞLI" : "BAĞLANTI YOK";
+  function setConn(ok) {
+    const st = $("connStatus");
+    const dot = $("connDot");
+    const badge = $("modeBadge");
+    if (st) st.textContent = state.demo ? "DEMO MODU • örnek veri" : (ok ? "VDS BAĞLI • 5000 / 8787" : "VDS BAĞLANTI YOK");
+    if (dot) {
+      dot.style.background = ok ? "var(--ok)" : "var(--bad)";
+      dot.style.boxShadow = "0 0 10px " + (ok ? "var(--ok)" : "var(--bad)");
+    }
+    if (badge) badge.textContent = state.demo ? "DEMO" : (ok ? "CANLI" : "ÇEVRİMDIŞI");
+    const btn = $("demoToggleBtn");
+    if (btn) btn.textContent = state.demo ? "Mod: Demo" : "Mod: Canlı";
   }
 
   async function loadData(manual) {
@@ -255,44 +303,87 @@
     state.loading = true;
     if (manual) toast("Yenileniyor...", 1500);
     try {
-      const res = await Promise.allSettled([callApi("/api/summary"), callApi("/api/orders")]);
-      let okAny = false;
-      if (res[0].status === "fulfilled") { state.summary = res[0].value || {}; okAny = true; }
-      if (res[1].status === "fulfilled") {
-        const v = res[1].value;
-        const arr = Array.isArray(v) ? v : ((v && (v.orders || v.data || v.items)) || []);
-        state.orders = Array.isArray(arr) ? arr.filter(function (o) { return !isSent(o); }) : [];
-        okAny = true;
+      if (state.demo) {
+        state.orders = DEMO_ORDERS.map(function (o) { return Object.assign({}, o); });
+        state.summary = {};
+        state.connected = true;
+        state.lastUpdate = new Date();
+        setConn(true);
+        log("Demo veri yüklendi (" + state.orders.length + " sipariş)");
+      } else {
+        const res = await Promise.allSettled([callApi("/api/summary"), callApi("/api/orders")]);
+        let okAny = false;
+        if (res[0].status === "fulfilled") { state.summary = res[0].value || {}; okAny = true; }
+        if (res[1].status === "fulfilled") {
+          const v = res[1].value;
+          const arr = Array.isArray(v) ? v : ((v && (v.orders || v.data || v.items)) || []);
+          state.orders = Array.isArray(arr) ? arr.filter(function (o) { return !isSent(o); }) : [];
+          okAny = true;
+        }
+        state.connected = okAny;
+        if (okAny) state.lastUpdate = new Date();
+        setConn(okAny);
+        if (okAny) {
+          log("Veri güncellendi: " + state.orders.length + " sipariş");
+          if (manual) toast("Veriler yenilendi", 2000);
+        } else {
+          log("Bağlantı hatası: " + state.apiBase);
+          if (manual) toast("Bağlantı yok: " + state.apiBase, 3500);
+        }
       }
-      state.connected = okAny;
-      if (okAny) state.lastUpdate = new Date();
-      setConnText(okAny);
-      if (manual) toast(okAny ? "Veriler yenilendi" : "Bağlantı yok: " + state.apiBase, 3000);
     } catch (err) {
       state.connected = false;
-      setConnText(false);
+      setConn(false);
     } finally {
       state.loading = false;
-      refreshAll();
+      renderAll();
     }
   }
 
   /* ---------- Sesli asistan ---------- */
-  function findVoiceEl() {
-    const byId = document.querySelector("#voiceStatus, #voiceBox, [data-voice-status]");
-    if (byId) return byId;
-    let best = null;
-    let bestLen = 1e9;
-    document.querySelectorAll("div, p, span, section").forEach(function (e) {
-      if (e.closest("[data-titan-ui]")) return;
-      const t = norm(e.textContent);
-      if (t.indexOf("çekirdeğe dokun") === 0 && t.length < bestLen) { best = e; bestLen = t.length; }
-    });
-    return best;
+  function getSettingNum(id, def) {
+    const el = $(id);
+    const v = el ? parseFloat(el.value) : NaN;
+    return isNaN(v) ? def : v;
   }
-  function showVoiceText(msg) {
-    if (!refs.voiceEl || !document.body.contains(refs.voiceEl)) refs.voiceEl = findVoiceEl();
-    if (refs.voiceEl) refs.voiceEl.textContent = msg;
+
+  function populateVoices() {
+    const sel = $("deviceVoiceSelect");
+    if (!sel || !("speechSynthesis" in window)) return;
+    let voices = [];
+    try { voices = window.speechSynthesis.getVoices() || []; } catch (_) {}
+    const tr = voices.filter(function (v) { return /^tr/i.test(v.lang); });
+    const saved = lsGet("titan_voice", "");
+    let html = '<option value="">Otomatik (Türkçe)</option>';
+    tr.forEach(function (v) {
+      html += '<option value="' + esc(v.voiceURI) + '">' + esc(v.name + " (" + v.lang + ")") + "</option>";
+    });
+    sel.innerHTML = html;
+    sel.value = saved;
+    if (sel.value !== saved) sel.value = "";
+  }
+
+  function pickVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    let voices = [];
+    try { voices = window.speechSynthesis.getVoices() || []; } catch (_) {}
+    const sel = $("deviceVoiceSelect");
+    const wanted = sel && sel.value ? sel.value : lsGet("titan_voice", "");
+    if (wanted) {
+      const m = voices.filter(function (v) { return v.voiceURI === wanted; })[0];
+      if (m) return m;
+    }
+    return voices.filter(function (v) { return /^tr/i.test(v.lang); })[0] || null;
+  }
+
+  function setCoreState(cls, on) {
+    const b = $("coreBtn");
+    if (b) b.classList[on ? "add" : "remove"](cls);
+  }
+
+  function showReply(msg) {
+    const el = $("assistantReply");
+    if (el) el.textContent = msg;
     else toast(msg, 4000);
   }
 
@@ -300,31 +391,30 @@
     const raw = String(text || "").trim();
     const msg = norm(raw).indexOf("tabii ki haşmetlim") === 0 ? raw : (PREFIX + " " + raw).trim();
     state.lastReply = msg;
-    showVoiceText(msg);
+    showReply(msg);
+    log("Asistan: " + msg);
     if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
       try {
         window.speechSynthesis.cancel();
         const u = new SpeechSynthesisUtterance(msg);
         u.lang = "tr-TR";
-        const tr = (window.speechSynthesis.getVoices() || []).find(function (v) { return /tr/i.test(v.lang); });
-        if (tr) u.voice = tr;
+        u.rate = getSettingNum("rateRange", 1.02);
+        u.pitch = getSettingNum("pitchRange", 1.05);
+        const v = pickVoice();
+        if (v) u.voice = v;
+        u.onstart = function () { setCoreState("speaking", true); };
+        u.onend = function () { setCoreState("speaking", false); };
+        u.onerror = function () { setCoreState("speaking", false); };
         window.speechSynthesis.speak(u);
       } catch (_) {}
     }
     return msg;
   }
 
-  function sumNum(key, fallback) {
-    const v = (state.summary || {})[key];
-    return (v === undefined || v === null || v === "") ? fallback : v;
-  }
-
   function answerVoice(q) {
     const t = norm(q);
     const c = counts();
-    if (t.indexOf("tekrar") >= 0) {
-      return speak(state.lastReply || "Hazırım.");
-    }
+    if (t.indexOf("tekrar") >= 0) return speak(state.lastReply || "Hazırım.");
     if (t.indexOf("iade") >= 0 && t.indexOf("risk") >= 0) {
       const n = sumNum("iade_riski", c.iade_risk);
       return speak(n > 0 ? n + " iade riskli sipariş bulunuyor." : "İade riskli sipariş bulunmuyor.");
@@ -337,84 +427,115 @@
       return speak(n + " sorunlu kargo bulunuyor." + (nos.length ? " Sipariş numaraları: " + nos.join(", ") + "." : ""));
     }
     if (t.indexOf("köy") >= 0) return speak(c.koy + " köy dağıtımına tabi sipariş bulunuyor.");
-    if (t.indexOf("kargo") >= 0 || t.indexOf("yola") >= 0) {
-      return speak(sumNum("yola_cikan", c.kargoda) + " sipariş yolda.");
-    }
+    if (t.indexOf("kargo") >= 0 || t.indexOf("yola") >= 0) return speak(sumNum("yola_cikan", c.kargoda) + " sipariş yolda.");
     if (t.indexOf("teslim") >= 0) return speak(c.teslim_edildi + " teslim edilmiş sipariş için mesaj bekliyor.");
     if (t.indexOf("iade") >= 0) return speak(c.iade + " iade siparişi bulunuyor.");
     if (t.indexOf("bekle") >= 0 || t.indexOf("mesaj") >= 0) return speak(c.all + " siparişte mesaj bekliyor.");
     return speak("Toplam " + sumNum("total", state.orders.length) + " sipariş bulunuyor.");
   }
 
+  let recog = null;
   let listening = false;
-  function listen() {
+  function toggleVoice() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { openAskModal(); return; }
-    if (listening) return;
+    if (listening && recog) {
+      try { recog.stop(); } catch (_) {}
+      return;
+    }
     try {
-      const rec = new SR();
-      rec.lang = "tr-TR";
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
+      recog = new SR();
+      recog.lang = "tr-TR";
+      recog.interimResults = false;
+      recog.maxAlternatives = 1;
       listening = true;
-      showVoiceText("Dinliyorum...");
-      rec.onresult = function (ev) {
+      setCoreState("listening", true);
+      const orb = $("coreOrb");
+      if (orb) orb.textContent = "DİNLİYOR";
+      showReply("Dinliyorum...");
+      recog.onresult = function (ev) {
         const txt = ev && ev.results && ev.results[0] && ev.results[0][0] ? ev.results[0][0].transcript : "";
+        log("Duyulan: " + txt);
         answerVoice(txt);
       };
-      rec.onerror = function () { listening = false; speak("Sizi duyamadım, tekrar deneyin."); };
-      rec.onend = function () { listening = false; };
-      rec.start();
+      recog.onerror = function () { speak("Sizi duyamadım, tekrar deneyin."); };
+      recog.onend = function () {
+        listening = false;
+        setCoreState("listening", false);
+        const o2 = $("coreOrb");
+        if (o2) o2.textContent = "KONUŞ";
+      };
+      recog.start();
     } catch (_) {
       listening = false;
+      setCoreState("listening", false);
       openAskModal();
     }
   }
 
   function openAskModal() {
-    let m = document.getElementById("titanAskModal");
+    let m = $("ttAskModal");
     if (!m) {
       m = document.createElement("div");
-      m.id = "titanAskModal";
+      m.id = "ttAskModal";
       m.className = "tt-modal";
-      m.setAttribute("data-titan-ui", "1");
-      m.innerHTML = '<div class="tt-modal-box">' +
-        '<div class="tt-row" style="justify-content:space-between"><strong>Asistana sor</strong>' +
-        '<button type="button" class="tt-x" id="ttAskClose">X</button></div>' +
-        '<p class="tt-muted">Bu cihazda ses tanıma yok. Sorunu yaz: kaç sipariş, sorunlu var mı, iade riski...</p>' +
-        '<input id="ttAskInput" class="tt-in" type="text" placeholder="Sorunu yaz">' +
-        '<button type="button" class="tt-btn green" id="ttAskGo" style="margin-top:10px;width:100%">Sor</button></div>';
+      m.innerHTML = '<div class="tt-modal-box glass">' +
+        '<div class="tt-mrow" style="justify-content:space-between"><strong>Asistana sor</strong>' +
+        '<button type="button" class="btn" id="ttAskClose">X</button></div>' +
+        '<p class="tt-hint">Bu cihazda ses tanıma yok. Sorunu yaz: kaç sipariş, sorunlu var mı, iade riski...</p>' +
+        '<input id="ttAskInput" class="input" type="text" placeholder="Sorunu yaz">' +
+        '<button type="button" class="btn primary" id="ttAskGo" style="width:100%">Sor</button></div>';
       document.body.appendChild(m);
       const go = function () {
-        const v = m.querySelector("#ttAskInput").value;
+        const v = $("ttAskInput").value;
         m.style.display = "none";
         answerVoice(v || "sipariş");
       };
-      m.querySelector("#ttAskClose").addEventListener("click", function () { m.style.display = "none"; });
-      m.querySelector("#ttAskGo").addEventListener("click", go);
-      m.querySelector("#ttAskInput").addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
+      $("ttAskClose").addEventListener("click", function () { m.style.display = "none"; });
+      $("ttAskGo").addEventListener("click", go);
+      $("ttAskInput").addEventListener("keydown", function (e) { if (e.key === "Enter") go(); });
     }
     m.style.display = "flex";
-    setTimeout(function () { const i = m.querySelector("#ttAskInput"); if (i) i.focus(); }, 80);
+    setTimeout(function () { const i = $("ttAskInput"); if (i) i.focus(); }, 80);
   }
 
-  /* ---------- Tarama / Rapor / Excel ---------- */
-  function runBot(mode) {
+  function handleVoiceQuery(q) { answerVoice(q); }
+  function speakLast() { speak(state.lastReply || "Hazırım."); }
+  function testSpeech() { speak("Ses testi başarılı. Titan Core emrinize hazır."); }
+
+  function applyPersonaPreset() {
+    const sel = $("voicePersona");
+    const p = PERSONAS[sel ? sel.value : "nova"] || PERSONAS.nova;
+    const r = $("rateRange");
+    const pi = $("pitchRange");
+    if (r) r.value = p.rate;
+    if (pi) pi.value = p.pitch;
+    saveSettings();
+  }
+
+  /* ---------- Tarama / Rapor ---------- */
+  function triggerScan(mode) {
+    const label = mode === "tam" ? "Tam tarama" : "Hızlı tarama";
+    if (state.demo) { speak(label + " başlatıldı. Demo modunda gerçek tarama yapılmaz."); return; }
     callApi("/api/run-bot", "POST", { mode: mode }).then(function () {
-      speak("Tarama başlatıldı.");
+      speak(label + " başlatıldı.");
       setTimeout(function () { loadData(false); }, 8000);
-    }).catch(function () {
+    }).catch(function (err) {
+      log("Tarama hatası: " + (err && err.message ? err.message : "ağ"));
       speak("Taramayı başlatamadım, bağlantıyı kontrol edin.");
     });
   }
   function stopBot() {
+    if (state.demo) { speak("Tarama durduruldu."); return; }
     callApi("/api/stop-bot", "POST").then(function () {
       speak("Tarama durduruldu.");
     }).catch(function () {
       speak("Durdurma isteği gönderilemedi.");
     });
   }
-  function morningReport() {
+  function refreshAll() { return loadData(true); }
+
+  function readMorningBrief() {
     const c = counts();
     speak("Günaydın. Toplam " + sumNum("total", state.orders.length) + " sipariş var. " +
       sumNum("yola_cikan", c.kargoda) + " tanesi yolda, " +
@@ -422,6 +543,7 @@
       sumNum("iade_riski", c.iade_risk) + " iade riskli. " +
       c.all + " siparişte mesaj bekliyor.");
   }
+
   function csvCell(v) { return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"'; }
   function exportCsv() {
     const rows = [["Sipariş No", "Müşteri", "Telefon", "KP", "Durum", "Kategori", "Tarih", "WhatsApp"]];
@@ -440,41 +562,252 @@
     } catch (_) {}
     copyToClipboard(csv);
     toast("Excel (CSV) hazırlandı, ayrıca panoya kopyalandı.", 3500);
+    log("CSV dışa aktarıldı (" + state.orders.length + " satır)");
   }
-  function openDateFilter() {
-    showOverlay("queue");
-    setTimeout(function () {
-      const d = document.getElementById("ttDate");
-      if (!d) return;
-      try { d.focus(); if (d.showPicker) d.showPicker(); } catch (_) {}
-    }, 150);
+
+  async function checkHealth() {
+    const t0 = Date.now();
+    let ok = false;
+    if (state.demo) ok = true;
+    else {
+      try { await callApi("/api/summary"); ok = true; } catch (_) { ok = false; }
+    }
+    const ms = Date.now() - t0;
+    state.connected = ok;
+    setConn(ok);
+    const btns = document.querySelectorAll(".queue-btn");
+    btns.forEach(function (b) {
+      const oc = b.getAttribute("onclick") || "";
+      if (oc.indexOf("checkHealth") >= 0) {
+        const bd = b.querySelector(".badge");
+        if (bd) bd.textContent = ok ? "OK" : "YOK";
+      }
+    });
+    log("Sağlık kontrolü: " + (ok ? "OK" : "HATA") + " (" + ms + " ms)");
+    speak(ok ? "Sistem sağlıklı, VDS bağlantısı çalışıyor." : "VDS bağlantısı kurulamadı.");
+    switchTab("reports");
+  }
+
+  function toggleDemoMode() {
+    state.demo = !state.demo;
+    lsSet("titan_demo", state.demo ? "1" : "0");
+    toast(state.demo ? "Demo moduna geçildi" : "Canlı moda geçildi", 2000);
+    loadData(false);
+  }
+
+  /* ---------- Tema ---------- */
+  function setTheme(name) {
+    const root = document.documentElement;
+    if (!name || name === "cyan") root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", name);
+    lsSet("titan_theme", name || "cyan");
+    document.querySelectorAll(".theme-card").forEach(function (b) {
+      b.classList[b.getAttribute("data-theme-val") === (name || "cyan") ? "add" : "remove"]("active");
+    });
+  }
+
+  /* ---------- Ayarlar ---------- */
+  function saveSettings() {
+    const ev = window.event;
+    const fromButton = !!(ev && ev.target && ev.target.tagName === "BUTTON" && String(ev.target.className).indexOf("primary") >= 0);
+    const bEl = $("apiBaseInput");
+    const kEl = $("apiKeyInput");
+    const base = bEl ? String(bEl.value || "").trim() : "";
+    const key = kEl ? String(kEl.value || "").trim() : "";
+    const newBase = base || API_BASE_DEFAULT;
+    const newKey = key || API_KEY_DEFAULT;
+    const changed = newBase !== state.apiBase || newKey !== state.apiKey;
+    state.apiBase = newBase;
+    state.apiKey = newKey;
+    lsSet("titan_api_base", newBase);
+    lsSet("titan_api_key", newKey);
+    const vp = $("voicePersona");
+    const dv = $("deviceVoiceSelect");
+    const rr = $("rateRange");
+    const pr = $("pitchRange");
+    if (vp) lsSet("titan_persona", vp.value);
+    if (dv) lsSet("titan_voice", dv.value);
+    if (rr) lsSet("titan_rate", rr.value);
+    if (pr) lsSet("titan_pitch", pr.value);
+    toast("Ayarlar kaydedildi", 1800);
+    if (changed || fromButton) loadData(true);
+  }
+
+  function loadSettingsToUi() {
+    const bEl = $("apiBaseInput");
+    const kEl = $("apiKeyInput");
+    if (bEl) bEl.value = state.apiBase;
+    if (kEl) kEl.value = state.apiKey;
+    const vp = $("voicePersona");
+    const rr = $("rateRange");
+    const pr = $("pitchRange");
+    if (vp) vp.value = lsGet("titan_persona", "nova");
+    if (rr) rr.value = lsGet("titan_rate", rr.value);
+    if (pr) pr.value = lsGet("titan_pitch", pr.value);
+  }
+
+  /* ---------- Sekmeler ---------- */
+  function switchTab(tab) {
+    document.querySelectorAll(".view").forEach(function (v) {
+      v.classList[v.id === "view-" + tab ? "add" : "remove"]("active");
+    });
+    document.querySelectorAll(".nav-btn").forEach(function (b) {
+      b.classList[b.getAttribute("data-tab") === tab ? "add" : "remove"]("active");
+    });
+    if (tab === "queues") renderOrders();
+    if (tab === "reports") renderReports();
+    try { window.scrollTo(0, 0); } catch (_) {}
+  }
+
+  function openQueue(key) {
+    state.category = QUEUE_MAP[key] || key || "all";
+    switchTab("queues");
+  }
+
+  /* ---------- Cizim ---------- */
+  function setText(id, val) {
+    const el = $(id);
+    if (el) el.textContent = String(val);
+  }
+
+  function renderStats() {
+    const s = state.summary || {};
+    const c = counts();
+    setText("cnt-total", s.total ?? state.orders.length);
+    setText("cnt-yola", s.yola_cikan ?? c.kargoda);
+    setText("cnt-sorunlu", s.sorunlu ?? c.sorunlu);
+    setText("q-yola", c.kargoda);
+    setText("q-sorunlu", c.sorunlu);
+    setText("q-koy", c.koy);
+    setText("q-risk", c.iade_risk);
+    setText("q-teslim", c.teslim_edildi);
+    setText("q-iade", c.iade);
+  }
+
+  function ensureQueueTools() {
+    if ($("catBar")) return;
+    const dateEl = $("dateFilterInput");
+    if (!dateEl) return;
+    const bar = document.createElement("div");
+    bar.id = "catBar";
+    bar.className = "tt-cats";
+    const row = document.createElement("div");
+    row.className = "tt-waitrow";
+    row.innerHTML = '<span id="waitLbl" class="tt-wait">Bekleyen: 0</span>' +
+      '<button type="button" class="btn primary" id="markAllBtn">Tümüne Mesaj Attım</button>';
+    dateEl.insertAdjacentElement("afterend", bar);
+    bar.insertAdjacentElement("afterend", row);
+    bar.addEventListener("click", function (e) {
+      const b = e.target.closest("[data-c]");
+      if (!b) return;
+      state.category = b.getAttribute("data-c");
+      renderOrders();
+    });
+    $("markAllBtn").addEventListener("click", function () { markAllClick($("markAllBtn")); });
+  }
+
+  function renderOrders() {
+    ensureQueueTools();
+    const c = counts();
+    const bar = $("catBar");
+    if (bar) {
+      bar.innerHTML = CATS.map(function (k) {
+        return '<button type="button" data-c="' + k[0] + '" class="chip' + (state.category === k[0] ? " on" : "") + '">' +
+          esc(k[1]) + " " + (c[k[0]] ?? 0) + "</button>";
+      }).join("");
+    }
+    const hdr = $("queueHeader");
+    if (hdr) {
+      const lbl = CATS.filter(function (k) { return k[0] === state.category; })[0];
+      hdr.textContent = "Kuyruk: " + (state.category === "all" ? "Genel / Tümü" : (lbl ? lbl[1] : state.category));
+    }
+    const list = getFilteredOrders();
+    setText("waitLbl", "Bekleyen: " + list.length);
+    const listEl = $("ordersList");
+    if (!listEl) return;
+    if (!list.length) {
+      listEl.innerHTML = '<div class="tt-empty">Mesaj bekleyen sipariş yok.</div>';
+      return;
+    }
+    let html = list.slice(0, 150).map(function (o) {
+      const no = getNo(o);
+      const sub = [getKp(o), getTel10(o), getTarih(o)].filter(Boolean).join(" - ");
+      return '<div class="order-item"><div style="min-width:0;flex:1">' +
+        '<div class="tt-ot">' + esc(no) + " - " + esc(getAd(o)) + "</div>" +
+        '<div class="tt-os">' + esc(sub) + "</div></div>" +
+        '<div style="display:flex;align-items:center;gap:6px">' +
+        '<button type="button" class="btn tt-wa" data-no="' + encodeURIComponent(no) + '">WA</button>' +
+        '<span class="badge tt-st">' + esc(getDurum(o) || "Kargoda") + "</span></div></div>";
+    }).join("");
+    if (list.length > 150) html += '<div class="tt-empty">İlk 150 sipariş gösteriliyor</div>';
+    listEl.innerHTML = html;
+  }
+
+  function renderReports() {
+    const c = counts();
+    const bars = $("barsBox");
+    if (bars) {
+      const total = Math.max(1, c.all);
+      const items = [
+        ["Kargoda", c.kargoda, "var(--accent)"],
+        ["Sorunlu", c.sorunlu, "var(--bad)"],
+        ["Köy", c.koy, "var(--warn)"],
+        ["Teslim Edildi", c.teslim_edildi, "var(--ok)"],
+        ["Bekleniyor", c.bekleniyor, "var(--accent-2)"],
+        ["Hazırlanıyor", c.hazirlaniyor, "var(--muted)"]
+      ];
+      bars.innerHTML = items.map(function (it) {
+        const pct = Math.round((it[1] / total) * 100);
+        return '<div><div class="tt-barlbl"><span>' + esc(it[0]) + "</span><span>" + it[1] + " (" + pct + '%)</span></div>' +
+          '<div class="tt-track"><div class="tt-fill" style="width:' + pct + "%;background:" + it[2] + '"></div></div></div>';
+      }).join("");
+    }
+    const hs = $("healthStats");
+    if (hs) {
+      const upd = state.lastUpdate ? pad2(state.lastUpdate.getHours()) + ":" + pad2(state.lastUpdate.getMinutes()) + ":" + pad2(state.lastUpdate.getSeconds()) : "-";
+      const conn = state.connected === false ? "YOK" : (state.connected ? "OK" : "-");
+      hs.innerHTML = '<div class="tt-kv"><span>Bağlantı</span><b>' + conn + "</b></div>" +
+        '<div class="tt-kv"><span>Mod</span><b>' + (state.demo ? "Demo" : "Canlı") + "</b></div>" +
+        '<div class="tt-kv"><span>Son güncelleme</span><b>' + esc(upd) + "</b></div>" +
+        '<div class="tt-kv"><span>Toplam sipariş</span><b>' + esc(sumNum("total", state.orders.length)) + "</b></div>" +
+        '<div class="tt-kv"><span>Mesaj bekleyen</span><b>' + c.all + "</b></div>" +
+        '<div class="tt-kv"><span>İade riski</span><b>' + esc(sumNum("iade_riski", c.iade_risk)) + "</b></div>" +
+        '<div class="tt-kv"><span>API</span><b style="word-break:break-all">' + esc(state.apiBase) + "</b></div>";
+    }
+    const box = $("logBox");
+    if (box) box.innerHTML = state.logs.map(function (l) { return "<div>" + esc(l) + "</div>"; }).join("");
+  }
+
+  function renderAll() {
+    renderStats();
+    renderOrders();
+    renderReports();
   }
 
   /* ---------- WhatsApp penceresi ---------- */
   function ensureWaModal() {
-    let m = document.getElementById("titanWaModal");
+    let m = $("ttWaModal");
     if (m) return m;
     m = document.createElement("div");
-    m.id = "titanWaModal";
+    m.id = "ttWaModal";
     m.className = "tt-modal";
-    m.setAttribute("data-titan-ui", "1");
-    m.innerHTML = '<div class="tt-modal-box">' +
-      '<div class="tt-row" style="justify-content:space-between;margin-bottom:8px">' +
+    m.innerHTML = '<div class="tt-modal-box glass">' +
+      '<div class="tt-mrow" style="justify-content:space-between">' +
       '<strong id="ttWaTitle" style="font-size:13px">WhatsApp</strong>' +
-      '<button type="button" class="tt-x" id="ttWaClose">X</button></div>' +
-      '<input id="ttWaPhone" class="tt-in" type="tel" placeholder="Telefon (5xx xxx xx xx)" style="margin-bottom:8px">' +
-      '<textarea id="ttWaText" rows="9" class="tt-in" style="resize:vertical"></textarea>' +
-      '<div class="tt-row" style="margin-top:10px">' +
-      '<button type="button" class="tt-btn blue" id="ttWaOpen" style="flex:1">WA Aç</button>' +
-      '<button type="button" class="tt-btn green" id="ttWaSent" style="flex:1">Mesaj Gönderdim</button>' +
+      '<button type="button" class="btn" id="ttWaClose">X</button></div>' +
+      '<input id="ttWaPhone" class="input" type="tel" placeholder="Telefon (5xx xxx xx xx)">' +
+      '<textarea id="ttWaText" rows="9" class="input" style="resize:vertical"></textarea>' +
+      '<div class="tt-mrow">' +
+      '<button type="button" class="btn primary" id="ttWaOpen" style="flex:1">WA Aç</button>' +
+      '<button type="button" class="btn" id="ttWaSent" style="flex:1;border-color:var(--ok);color:var(--ok)">Mesaj Gönderdim</button>' +
       '</div></div>';
     document.body.appendChild(m);
 
-    m.querySelector("#ttWaClose").addEventListener("click", function () { m.style.display = "none"; });
-    m.querySelector("#ttWaOpen").addEventListener("click", function () {
-      const msg = m.querySelector("#ttWaText").value || "";
+    $("ttWaClose").addEventListener("click", function () { m.style.display = "none"; });
+    $("ttWaOpen").addEventListener("click", function () {
+      const msg = $("ttWaText").value || "";
       copyToClipboard(msg);
-      let ph = String(m.querySelector("#ttWaPhone").value || "").replace(/\D/g, "");
+      let ph = String($("ttWaPhone").value || "").replace(/\D/g, "");
       if (ph.length === 11 && ph.charAt(0) === "0") ph = "90" + ph.slice(1);
       else if (ph.length === 10) ph = "90" + ph;
       const enc = encodeURIComponent(msg);
@@ -483,8 +816,8 @@
         ? "https://api.whatsapp.com/send?phone=" + ph + "&text=" + enc
         : "https://api.whatsapp.com/send?text=" + enc;
     });
-    m.querySelector("#ttWaSent").addEventListener("click", async function () {
-      const btn = m.querySelector("#ttWaSent");
+    $("ttWaSent").addEventListener("click", async function () {
+      const btn = $("ttWaSent");
       const ord = state.selectedOrder;
       if (!ord) return;
       btn.disabled = true;
@@ -495,7 +828,8 @@
         ord.whatsapp_durumu = "Gönderildi";
         state.orders = state.orders.filter(function (x) { return getNo(x) !== no; });
         m.style.display = "none";
-        refreshAll();
+        log("WA gönderildi işaretlendi: #" + no);
+        renderAll();
         toast("Gönderildi olarak işaretlendi", 2000);
       } catch (err) {
         toast("VDS'e bildirilemedi, tekrar deneyin", 3500);
@@ -509,300 +843,10 @@
   function openWaModal(order) {
     const m = ensureWaModal();
     state.selectedOrder = order;
-    m.querySelector("#ttWaTitle").textContent = "#" + getNo(order) + " - " + getAd(order);
-    m.querySelector("#ttWaPhone").value = getTel10(order);
-    m.querySelector("#ttWaText").value = getWaTemplate(order);
+    $("ttWaTitle").textContent = "#" + getNo(order) + " - " + getAd(order);
+    $("ttWaPhone").value = getTel10(order);
+    $("ttWaText").value = getWaTemplate(order);
     m.style.display = "flex";
-  }
-
-  /* ---------- Ekrandaki mevcut kartlari baglama ---------- */
-  function allLeaves() {
-    return Array.prototype.slice.call(document.body.querySelectorAll("*")).filter(function (e) {
-      return e.children.length === 0 && e.tagName !== "SCRIPT" && e.tagName !== "STYLE" && !e.closest("[data-titan-ui]");
-    });
-  }
-
-  const CHIPS = [
-    ["yola çıkanlar", "kargoda", "digit"],
-    ["sorunlu", "sorunlu", "digit"],
-    ["köy", "koy", "digit"],
-    ["iade riski", "iade_risk", "digit"],
-    ["teslim mesajı", "teslim_edildi", "digit"],
-    ["iade", "iade", "digit"],
-    ["genel", "all", "tumu"],
-    ["sağlık", "health", "ok"]
-  ];
-  const CHIP_LABELS = CHIPS.map(function (c) { return c[0]; });
-
-  function valueTest(kind) {
-    if (kind === "digit") return function (t) { return /^\d+$/.test(String(t).trim()); };
-    if (kind === "tumu") return function (t) { return norm(t) === "tümü"; };
-    return function (t) { const n = norm(t); return n === "ok" || n === "yok" || n === "hata"; };
-  }
-
-  function findValue(label, test, guardChips) {
-    let a = label.parentElement;
-    for (let i = 0; i < 3 && a && a !== document.body; i++) {
-      const leaves = Array.prototype.slice.call(a.querySelectorAll("*")).filter(function (e) {
-        return e !== label && e.children.length === 0;
-      });
-      if (guardChips) {
-        const others = leaves.filter(function (e) {
-          const n = norm(e.textContent);
-          return n !== norm(label.textContent) && CHIP_LABELS.indexOf(n) >= 0;
-        });
-        if (others.length) break;
-      }
-      const hit = leaves.filter(function (e) { return test(e.textContent); });
-      if (hit.length) return { box: a, leaf: hit[0] };
-      a = a.parentElement;
-    }
-    return { box: label.parentElement, leaf: null };
-  }
-
-  function bindCoreRefs() {
-    const leaves = allLeaves();
-    refs.stats = {};
-    refs.queue = {};
-    refs.tabs = {};
-
-    const header = leaves.filter(function (l) { return norm(l.textContent) === "telegram komuta kuyrukları"; })[0];
-    let section = null;
-    if (header) {
-      const probe = leaves.filter(function (l) { return norm(l.textContent) === "yola çıkanlar"; })[0];
-      section = header.parentElement;
-      while (section && section !== document.body && probe && !section.contains(probe)) section = section.parentElement;
-      if (section === document.body) section = null;
-    }
-
-    function pick(label, inSection) {
-      const m = leaves.filter(function (l) { return norm(l.textContent) === label; });
-      if (!m.length) return null;
-      if (section) {
-        const a = m.filter(function (l) { return section.contains(l); });
-        const b = m.filter(function (l) { return !section.contains(l); });
-        return inSection ? (a[0] || null) : (b[0] || null);
-      }
-      return inSection ? m[m.length - 1] : m[0];
-    }
-
-    [["toplam", "total"], ["yola çıkan", "yola"], ["sorunlu", "sorun"]].forEach(function (p) {
-      const lab = pick(p[0], false);
-      if (!lab) return;
-      const v = findValue(lab, valueTest("digit"), false);
-      if (v.leaf) refs.stats[p[1]] = v.leaf;
-    });
-
-    CHIPS.forEach(function (c) {
-      const lab = pick(c[0], true);
-      if (!lab) return;
-      const v = findValue(lab, valueTest(c[2]), true);
-      let el = v.box || lab.parentElement || lab;
-      const clickable = el.closest("button, a, [role=button]");
-      if (clickable) el = clickable;
-      el.setAttribute("data-titan-queue", c[1]);
-      el.style.cursor = "pointer";
-      refs.queue[c[1]] = { el: el, leaf: v.leaf };
-    });
-
-    [["çekirdek", "core"], ["kuyruklar", "queue"], ["raporlar", "reports"], ["ayarlar", "settings"]].forEach(function (p) {
-      const m = leaves.filter(function (l) { return norm(l.textContent) === p[0]; });
-      if (!m.length) return;
-      let el = m[m.length - 1];
-      while (el.parentElement && el.parentElement !== document.body && norm(el.parentElement.textContent) === p[0]) {
-        el = el.parentElement;
-      }
-      el.setAttribute("data-titan-tab", p[1]);
-      refs.tabs[p[1]] = el;
-    });
-    if (refs.tabs.queue) {
-      try { refs.baseColor = window.getComputedStyle(refs.tabs.queue).color; } catch (_) {}
-    }
-    refs.bound = true;
-  }
-
-  function setLeaf(leaf, val) { if (leaf) leaf.textContent = String(val); }
-
-  function updateCoreCards() {
-    if (!refs.bound || (!refs.stats.total && !Object.keys(refs.queue).length)) bindCoreRefs();
-    const s = state.summary || {};
-    const c = counts();
-    setLeaf(refs.stats.total, s.total ?? state.orders.length);
-    setLeaf(refs.stats.yola, s.yola_cikan ?? c.kargoda);
-    setLeaf(refs.stats.sorun, s.sorunlu ?? c.sorunlu);
-    const map = { kargoda: c.kargoda, sorunlu: c.sorunlu, koy: c.koy, iade_risk: c.iade_risk, teslim_edildi: c.teslim_edildi, iade: c.iade };
-    Object.keys(map).forEach(function (k) {
-      if (refs.queue[k]) setLeaf(refs.queue[k].leaf, map[k]);
-    });
-    if (refs.queue.health) setLeaf(refs.queue.health.leaf, state.connected === false ? "YOK" : "OK");
-  }
-
-  /* ---------- Alt sekmeler ve katman ---------- */
-  function setActiveTab(key) {
-    Object.keys(refs.tabs).forEach(function (k) {
-      const el = refs.tabs[k];
-      if (key === "core") {
-        if (el.__ttStyled) {
-          el.style.removeProperty("background");
-          el.style.removeProperty("color");
-          el.__ttStyled = false;
-        }
-      } else {
-        el.__ttStyled = true;
-        if (k === key) {
-          el.style.setProperty("background", "rgba(0,230,200,0.14)");
-          el.style.setProperty("color", "#22d3ee");
-        } else {
-          el.style.setProperty("background", "transparent");
-          el.style.setProperty("color", refs.baseColor || "#94a3b8");
-        }
-      }
-    });
-  }
-
-  function lca(a, b) {
-    let x = a;
-    while (x && !x.contains(b)) x = x.parentElement;
-    return x;
-  }
-
-  function positionOverlay() {
-    const ov = document.getElementById("titanOverlay");
-    if (!ov) return;
-    let top = window.innerHeight - 80;
-    const t = refs.tabs;
-    if (t.core && t.settings) {
-      const box = lca(t.core, t.settings);
-      const r = (box && box !== document.body && box !== document.documentElement)
-        ? box.getBoundingClientRect() : t.core.getBoundingClientRect();
-      if (r && r.top > 100) top = r.top - 6;
-    }
-    ov.style.bottom = Math.max(0, window.innerHeight - top) + "px";
-  }
-
-  function ensureOverlay() {
-    let ov = document.getElementById("titanOverlay");
-    if (ov) return ov;
-    ov = document.createElement("div");
-    ov.id = "titanOverlay";
-    ov.setAttribute("data-titan-ui", "1");
-    document.body.appendChild(ov);
-
-    ov.addEventListener("click", function (e) {
-      const t = e.target.closest("button, [data-c]");
-      if (!t) return;
-      if (t.getAttribute("data-c")) {
-        state.category = t.getAttribute("data-c");
-        updateQueue();
-        return;
-      }
-      if (t.classList.contains("tt-wa")) {
-        const no = decodeURIComponent(t.getAttribute("data-no") || "");
-        const ord = state.orders.filter(function (x) { return getNo(x) === no; })[0] || { siparis_no: no };
-        openWaModal(ord);
-        return;
-      }
-      switch (t.id) {
-        case "ttAll": markAllClick(t); break;
-        case "ttRefresh": loadData(true); break;
-        case "ttMorning": morningReport(); break;
-        case "ttExcel": exportCsv(); break;
-        case "ttSave": saveSettings(); break;
-        case "ttReset": resetSettings(); break;
-        case "ttTest": testSettings(); break;
-        default: break;
-      }
-    });
-    ov.addEventListener("input", function (e) {
-      const t = e.target;
-      if (t.id === "ttSearch") { state.search = t.value || ""; updateQueue(); }
-      else if (t.id === "ttDate") { state.dateIso = t.value || ""; updateQueue(); }
-    });
-    ov.addEventListener("change", function (e) {
-      if (e.target.id === "ttDate") { state.dateIso = e.target.value || ""; updateQueue(); }
-    });
-    return ov;
-  }
-
-  function showOverlay(view) {
-    const ov = ensureOverlay();
-    if (!refs.bound) bindCoreRefs();
-    state.view = view;
-    positionOverlay();
-    ov.style.display = "block";
-    if (view === "queue") buildQueue();
-    else if (view === "reports") buildReports();
-    else if (view === "settings") buildSettings();
-    setActiveTab(view);
-    ov.scrollTop = 0;
-  }
-  function hideOverlay() {
-    const ov = document.getElementById("titanOverlay");
-    if (ov) ov.style.display = "none";
-    state.view = "core";
-    setActiveTab("core");
-  }
-  function goTab(key) {
-    if (key === "core") hideOverlay();
-    else showOverlay(key);
-  }
-  function openQueueKey(key) {
-    if (key === "health") { showOverlay("reports"); return; }
-    state.category = key;
-    showOverlay("queue");
-  }
-
-  function buildQueue() {
-    const ov = ensureOverlay();
-    ov.innerHTML = '<div class="tt-h">Kuyruklar</div>' +
-      '<div class="tt-chips" id="ttCats"></div>' +
-      '<div class="tt-row" style="margin-top:10px">' +
-      '<input id="ttSearch" class="tt-in" type="search" placeholder="Sipariş no, müşteri, KP, telefon" value="' + esc(state.search) + '">' +
-      '<input id="ttDate" class="tt-in" type="date" value="' + esc(state.dateIso) + '" style="max-width:150px">' +
-      '</div>' +
-      '<div class="tt-row" style="justify-content:space-between;margin:10px 0">' +
-      '<span id="ttWait" class="tt-muted" style="font-weight:700">Bekleyen: 0</span>' +
-      '<button type="button" id="ttAll" class="tt-btn green">Tümüne Mesaj Attım</button></div>' +
-      '<div id="ttList"></div>';
-    updateQueue();
-  }
-
-  function updateQueue() {
-    const ov = document.getElementById("titanOverlay");
-    if (!ov || state.view !== "queue") return;
-    const c = counts();
-    const catsEl = ov.querySelector("#ttCats");
-    if (catsEl) {
-      catsEl.innerHTML = CATS.map(function (k) {
-        return '<button type="button" data-c="' + k[0] + '" class="tt-chip' + (state.category === k[0] ? " on" : "") + '">' +
-          esc(k[1]) + " " + (c[k[0]] ?? 0) + "</button>";
-      }).join("");
-    }
-    const list = getFilteredOrders();
-    const wait = ov.querySelector("#ttWait");
-    if (wait) wait.textContent = "Bekleyen: " + list.length;
-    const listEl = ov.querySelector("#ttList");
-    if (!listEl) return;
-    if (!list.length) {
-      listEl.innerHTML = '<div class="tt-empty">Mesaj bekleyen sipariş yok.</div>';
-      return;
-    }
-    let html = list.slice(0, 150).map(function (o) {
-      const no = getNo(o);
-      const kp = getKp(o);
-      const tel = getTel10(o);
-      const tarih = getTarih(o);
-      const durum = getDurum(o) || "Kargoda";
-      const sub = [kp, tel, tarih].filter(Boolean).join(" - ");
-      return '<div class="tt-ord"><div style="min-width:0;flex:1">' +
-        '<div class="tt-ord-t">' + esc(no) + " - " + esc(getAd(o)) + "</div>" +
-        '<div class="tt-muted" style="font-size:11px;margin-top:2px">' + esc(sub) + "</div></div>" +
-        '<div style="display:flex;align-items:center;gap:6px">' +
-        '<button type="button" class="tt-wa" data-no="' + encodeURIComponent(no) + '">WA</button>' +
-        '<span class="tt-pill">' + esc(durum) + "</span></div></div>";
-    }).join("");
-    if (list.length > 150) html += '<div class="tt-muted" style="text-align:center;padding:6px">İlk 150 sipariş gösteriliyor</div>';
-    listEl.innerHTML = html;
   }
 
   let confirmTimer = null;
@@ -842,232 +886,90 @@
     state.orders = state.orders.filter(function (o) { return !done.has(getNo(o)); });
     btn.disabled = false;
     btn.textContent = "Tümüne Mesaj Attım";
-    refreshAll();
+    log("Toplu işaretleme: " + ok + " başarılı, " + fail + " hatalı");
+    renderAll();
     if (fail) speak(ok + " sipariş gönderildi olarak işaretlendi, " + fail + " tanesi bildirilemedi ve listede kaldı.");
     else speak(ok + " sipariş gönderildi olarak işaretlendi. Mesaj bekleyen diğer siparişler listede kaldı.");
   }
 
-  function buildReports() {
-    const ov = ensureOverlay();
-    const c = counts();
-    const s = state.summary || {};
-    const boxes = [
-      ["Toplam", s.total ?? state.orders.length],
-      ["Mesaj Bekleyen", c.all],
-      ["Kargoda", s.yola_cikan ?? c.kargoda],
-      ["Sorunlu", s.sorunlu ?? c.sorunlu],
-      ["Köy Dağıtımı", c.koy],
-      ["Teslim Edildi", c.teslim_edildi],
-      ["Bekleniyor", c.bekleniyor],
-      ["Hazırlanıyor", c.hazirlaniyor],
-      ["İade", c.iade],
-      ["İade Riski", s.iade_riski ?? c.iade_risk]
-    ];
-    const upd = state.lastUpdate
-      ? pad2(state.lastUpdate.getHours()) + ":" + pad2(state.lastUpdate.getMinutes()) + ":" + pad2(state.lastUpdate.getSeconds())
-      : "-";
-    ov.innerHTML = '<div class="tt-h">Raporlar</div>' +
-      '<div class="tt-grid">' + boxes.map(function (b) {
-        return '<div class="tt-box"><div class="tt-muted">' + esc(b[0]) + '</div><div class="tt-num">' + esc(b[1]) + "</div></div>";
-      }).join("") + "</div>" +
-      '<div class="tt-h" style="margin-top:16px">Sağlık</div>' +
-      '<div class="tt-box" style="text-align:left">' +
-      "<div>Bağlantı: <b>" + (state.connected === false ? "YOK" : (state.connected ? "OK" : "-")) + "</b></div>" +
-      "<div>Son güncelleme: <b>" + esc(upd) + "</b></div>" +
-      '<div style="word-break:break-all">API: <b>' + esc(state.apiBase) + "</b></div></div>" +
-      '<div class="tt-row" style="margin-top:12px;flex-wrap:wrap">' +
-      '<button type="button" id="ttRefresh" class="tt-btn blue" style="flex:1">Yenile</button>' +
-      '<button type="button" id="ttMorning" class="tt-btn" style="flex:1">Sabah Raporu</button>' +
-      '<button type="button" id="ttExcel" class="tt-btn" style="flex:1">Excel</button></div>';
-  }
-
-  function buildSettings() {
-    const ov = ensureOverlay();
-    ov.innerHTML = '<div class="tt-h">Ayarlar</div>' +
-      '<label class="tt-muted">API adresi</label>' +
-      '<input id="ttApiBase" class="tt-in" type="text" value="' + esc(state.apiBase) + '" style="margin:4px 0 10px">' +
-      '<label class="tt-muted">API anahtarı</label>' +
-      '<input id="ttApiKey" class="tt-in" type="text" value="' + esc(state.apiKey) + '" style="margin:4px 0 12px">' +
-      '<div class="tt-row" style="flex-wrap:wrap">' +
-      '<button type="button" id="ttSave" class="tt-btn green" style="flex:1">Kaydet</button>' +
-      '<button type="button" id="ttTest" class="tt-btn blue" style="flex:1">Bağlantıyı Test Et</button>' +
-      '<button type="button" id="ttReset" class="tt-btn" style="flex:1">Varsayılan</button></div>';
-  }
-  function saveSettings() {
-    const b = (document.getElementById("ttApiBase").value || "").trim();
-    const k = (document.getElementById("ttApiKey").value || "").trim();
-    state.apiBase = b || API_BASE_DEFAULT;
-    state.apiKey = k || API_KEY_DEFAULT;
-    lsSet("titan_api_base", state.apiBase);
-    lsSet("titan_api_key", state.apiKey);
-    toast("Ayarlar kaydedildi", 2000);
-    loadData(true);
-  }
-  function resetSettings() {
-    state.apiBase = API_BASE_DEFAULT;
-    state.apiKey = API_KEY_DEFAULT;
-    lsSet("titan_api_base", state.apiBase);
-    lsSet("titan_api_key", state.apiKey);
-    buildSettings();
-    toast("Varsayılan ayarlar yüklendi", 2000);
-  }
-  async function testSettings() {
-    const prevBase = state.apiBase;
-    const prevKey = state.apiKey;
-    state.apiBase = (document.getElementById("ttApiBase").value || "").trim() || API_BASE_DEFAULT;
-    state.apiKey = (document.getElementById("ttApiKey").value || "").trim() || API_KEY_DEFAULT;
-    toast("Test ediliyor...", 1500);
-    try {
-      await callApi("/api/summary");
-      toast("Bağlantı başarılı", 3000);
-    } catch (err) {
-      toast("Bağlantı başarısız: " + (err && err.message ? err.message : "ağ hatası"), 4000);
-    }
-    state.apiBase = prevBase;
-    state.apiKey = prevKey;
-  }
-
-  function refreshAll() {
-    updateCoreCards();
-    if (state.view === "queue") updateQueue();
-    else if (state.view === "reports") buildReports();
-  }
-
-  /* ---------- Tiklama yonetimi ---------- */
-  const ACTIONS = {
-    "kaç sipariş": function () { answerVoice("kaç sipariş"); },
-    "sorunlu var mı": function () { answerVoice("sorunlu var mı"); },
-    "iade riski": function () { answerVoice("iade riski"); },
-    "tekrar oku": function () { speak(state.lastReply || "Hazırım."); },
-    "hızlı tarama": function () { runBot("quick"); },
-    "tarama tümü": function () { runBot("all"); },
-    "durdur": stopBot,
-    "yenile": function () { loadData(true); },
-    "tarih filtre": openDateFilter,
-    "sabah": morningReport,
-    "excel": exportCsv
-  };
-  const TAB_TEXT = { "çekirdek": "core", "kuyruklar": "queue", "raporlar": "reports", "ayarlar": "settings" };
-
-  function stopEvt(e) { e.preventDefault(); e.stopPropagation(); }
-
-  function isOrb(t) {
-    let cur = t;
-    for (let i = 0; i < 5 && cur && cur !== document.body; i++) {
-      if (cur.closest && cur.closest("[data-titan-tab]")) return false;
-      const sig = (cur.id || "") + " " + (typeof cur.className === "string" ? cur.className : "");
-      if (/orb|core|cekirdek|mic|konus|voice|pulse|ring/i.test(sig)) {
-        const r = cur.getBoundingClientRect();
-        if (r.width >= 80 && r.width <= 460 && Math.abs(r.width - r.height) <= 60) return true;
-      }
-      cur = cur.parentElement;
-    }
-    return false;
-  }
-
-  function handleClick(e) {
-    const t = e.target;
-    if (!t || !t.closest) return;
-    if (t.closest("[data-titan-ui]")) return;
-
-    const qEl = t.closest("[data-titan-queue]");
-    if (qEl) { stopEvt(e); openQueueKey(qEl.getAttribute("data-titan-queue")); return; }
-
-    const tabEl = t.closest("[data-titan-tab]");
-    if (tabEl) { stopEvt(e); goTab(tabEl.getAttribute("data-titan-tab")); return; }
-
-    const b = t.closest("button, a");
-    if (b && norm(b.textContent) === "wa") {
-      stopEvt(e);
-      let cur = b.parentElement;
-      let raw = "";
-      for (let i = 0; i < 6 && cur; i++) {
-        if (/\bKP\d{5,}\b/i.test(cur.innerText || "")) { raw = cur.innerText; break; }
-        cur = cur.parentElement;
-      }
-      const noM = raw.match(/\b(\d{3,6})\b/);
-      const kpM = raw.match(/\b(KP\d+)\b/i);
-      const telM = raw.replace(/\s+/g, "").match(/(?:90)?(5\d{9})/);
-      const found = state.orders.filter(function (x) { return getNo(x) === (noM ? noM[1] : ""); })[0];
-      openWaModal(found || {
-        siparis_no: noM ? noM[1] : "",
-        musteri: "Müşterimiz",
-        kp: kpM ? kpM[1] : "",
-        telefon: telM ? telM[1] : "",
-        durum: raw
-      });
-      return;
-    }
-
-    let cur2 = t;
-    for (let i = 0; i < 5 && cur2 && cur2 !== document.body; i++) {
-      const n = norm(cur2.textContent);
-      if (n && n.length <= 30) {
-        if (TAB_TEXT[n]) { stopEvt(e); goTab(TAB_TEXT[n]); return; }
-        if (ACTIONS[n]) { stopEvt(e); ACTIONS[n](); return; }
-      }
-      cur2 = cur2.parentElement;
-    }
-
-    if (isOrb(t)) { stopEvt(e); listen(); }
-  }
-
-  function onClick(e) {
-    try { handleClick(e); } catch (err) { try { console.error(err); } catch (_) {} }
-  }
-  document.addEventListener("click", onClick, true);
-
   /* ---------- Stil ---------- */
   function injectStyles() {
-    if (document.getElementById("titanStyles")) return;
+    if ($("ttStyles")) return;
     const st = document.createElement("style");
-    st.id = "titanStyles";
+    st.id = "ttStyles";
     st.textContent = [
-      "#titanOverlay{position:fixed;left:0;right:0;top:0;bottom:80px;z-index:40;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#061218;color:#e6f7f5;padding:calc(env(safe-area-inset-top,0px) + 14px) 14px 14px;box-sizing:border-box;font-family:inherit;}",
-      ".tt-h{font-size:15px;font-weight:800;letter-spacing:.5px;color:#9fb3bd;margin:4px 0 10px;text-transform:uppercase;}",
-      ".tt-muted{color:#94a3b8;font-size:12px;}",
-      ".tt-row{display:flex;gap:8px;align-items:center;}",
-      ".tt-in{width:100%;box-sizing:border-box;background:#050f12;color:#e6f7f5;border:1px solid #1b3f47;border-radius:10px;padding:10px;font-size:13px;font-family:inherit;}",
-      ".tt-chips{display:flex;flex-wrap:wrap;gap:6px;}",
-      ".tt-chip{padding:7px 11px;border-radius:999px;font-size:12px;font-weight:700;border:1px solid #1e3f47;background:#071317;color:#cbd5e1;}",
-      ".tt-chip.on{border-color:#22d3ee;color:#22d3ee;}",
-      ".tt-btn{background:#0f292e;color:#e6f7f5;border:1px solid #1e4d57;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:800;}",
-      ".tt-btn.green{background:#16a34a;border-color:#16a34a;color:#fff;}",
-      ".tt-btn.blue{background:#0284c7;border-color:#0284c7;color:#fff;}",
-      ".tt-btn:disabled{opacity:.6;}",
-      ".tt-ord{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#09171b;border:1px solid #16333a;border-radius:12px;padding:10px 12px;margin-bottom:8px;}",
-      ".tt-ord-t{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}",
-      ".tt-wa{background:#0f292e;color:#38bdf8;border:1px solid #1e4d57;border-radius:8px;padding:7px 12px;font-weight:800;font-size:12px;}",
-      ".tt-pill{background:#0d2630;color:#7dd3fc;border:1px solid #194454;border-radius:999px;padding:4px 9px;font-size:11px;font-weight:700;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
-      ".tt-empty{padding:18px;text-align:center;color:#94a3b8;font-size:13px;}",
-      ".tt-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}",
-      ".tt-box{background:#09171b;border:1px solid #16333a;border-radius:12px;padding:12px;text-align:center;}",
-      ".tt-num{font-size:24px;font-weight:800;color:#22d3ee;margin-top:4px;}",
-      ".tt-modal{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.82);z-index:99999;display:none;align-items:center;justify-content:center;padding:14px;box-sizing:border-box;}",
-      ".tt-modal-box{width:100%;max-width:420px;background:#08161a;color:#e6f7f5;border:1px solid #1b3f47;border-radius:14px;padding:14px;box-sizing:border-box;max-height:92vh;overflow-y:auto;}",
-      ".tt-x{background:#132b31;color:#fff;border:none;border-radius:8px;padding:5px 12px;}",
-      "#titanToast{position:fixed;left:14px;right:14px;bottom:100px;z-index:100000;display:none;background:#0b2a31;color:#e6f7f5;border:1px solid #22d3ee;border-radius:12px;padding:10px 14px;font-size:13px;text-align:center;}"
+      ".tt-cats{display:flex;flex-wrap:wrap;gap:6px;}",
+      ".chip.on{border-color:var(--accent);color:var(--accent);box-shadow:0 0 12px var(--accent-glow);}",
+      ".tt-waitrow{display:flex;justify-content:space-between;align-items:center;gap:8px;}",
+      ".tt-wait{font-size:12px;font-weight:800;color:var(--muted);font-family:var(--font-mono);}",
+      ".tt-ot{font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}",
+      ".tt-os{font-size:11px;color:var(--muted);margin-top:2px;font-family:var(--font-mono);}",
+      ".tt-wa{padding:7px 12px;color:var(--accent-2);}",
+      ".tt-st{max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}",
+      ".tt-empty{padding:16px;text-align:center;color:var(--muted);font-size:12px;}",
+      ".tt-barlbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:3px;}",
+      ".tt-track{height:8px;border-radius:999px;background:rgba(255,255,255,0.07);overflow:hidden;}",
+      ".tt-fill{height:100%;border-radius:999px;}",
+      ".tt-kv{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);}",
+      ".tt-kv span{color:var(--muted);}",
+      ".tt-modal{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.82);z-index:99999;display:none;align-items:center;justify-content:center;padding:14px;}",
+      ".tt-modal-box{width:100%;max-width:420px;padding:14px;display:flex;flex-direction:column;gap:10px;max-height:92vh;overflow-y:auto;background:var(--glass-strong);}",
+      ".tt-mrow{display:flex;gap:8px;align-items:center;}",
+      ".tt-hint{font-size:12px;color:var(--muted);}",
+      "#ttToast{position:fixed;left:14px;right:14px;bottom:96px;z-index:100000;display:none;background:var(--glass-strong);color:var(--text);border:1px solid var(--accent);border-radius:12px;padding:10px 14px;font-size:13px;text-align:center;}"
     ].join("\n");
     document.head.appendChild(st);
   }
 
+  /* ---------- Global fonksiyonlar (index.html onclick icin) ---------- */
+  Object.assign(window, {
+    toggleVoice: toggleVoice,
+    handleVoiceQuery: handleVoiceQuery,
+    speakLast: speakLast,
+    openQueue: openQueue,
+    triggerScan: triggerScan,
+    stopBot: stopBot,
+    refreshAll: refreshAll,
+    readMorningBrief: readMorningBrief,
+    exportCsv: exportCsv,
+    checkHealth: checkHealth,
+    switchTab: switchTab,
+    setTheme: setTheme,
+    applyPersonaPreset: applyPersonaPreset,
+    saveSettings: saveSettings,
+    testSpeech: testSpeech,
+    toggleDemoMode: toggleDemoMode,
+    renderOrders: renderOrders
+  });
+
   /* ---------- Baslangic ---------- */
   function init() {
     injectStyles();
-    bindCoreRefs();
+    ensureQueueTools();
     ensureWaModal();
-    ensureOverlay();
-    window.addEventListener("resize", positionOverlay);
+    setTheme(lsGet("titan_theme", "cyan"));
+    loadSettingsToUi();
+    populateVoices();
     if ("speechSynthesis" in window) {
-      try { window.speechSynthesis.getVoices(); } catch (_) {}
+      try { window.speechSynthesis.onvoiceschanged = populateVoices; } catch (_) {}
     }
+    const list = $("ordersList");
+    if (list) {
+      list.addEventListener("click", function (e) {
+        const b = e.target.closest(".tt-wa");
+        if (!b) return;
+        const no = decodeURIComponent(b.getAttribute("data-no") || "");
+        const ord = state.orders.filter(function (x) { return getNo(x) === no; })[0] || { siparis_no: no };
+        openWaModal(ord);
+      });
+    }
+    setConn(state.demo ? true : false);
+    log("Titan Core başlatıldı");
     loadData(false);
     setInterval(function () {
       if (!document.hidden) loadData(false);
     }, 60000);
   }
-
-  window.titanRefresh = function () { loadData(true); };
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init);
