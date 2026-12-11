@@ -1,46 +1,124 @@
 (function () {
   const DEFAULT_API = "http://93.177.102.148:5000";
   const DEFAULT_KEY = "titan1234";
+  const PREFIX = "Tabii ki haşmetlim.";
+
+  const CATEGORIES = [
+    { key: "teslim_edildi", label: "Teslim Edildi" },
+    { key: "kargoda", label: "Kargoda" },
+    { key: "sorunlu", label: "Sorunlu" },
+    { key: "koy_dagitimi", label: "Köy Dağıtımına Tabi" },
+    { key: "bekleniyor", label: "Bekleniyor" },
+    { key: "hazirlaniyor", label: "Hazırlanıyor" }
+  ];
 
   const state = {
     apiBase: localStorage.getItem("titan_api_url") || DEFAULT_API,
     apiKey: localStorage.getItem("titan_api_key") || DEFAULT_KEY,
-    tab: "cekirdek",
-    queueFilter: "yola_cikan",
+    activeCategory: "all",
     search: "",
     dateFilter: "",
     orders: [],
-    summary: { total: 0, yola_cikan: 0, sorunlu: 0, teslim: 0, iade: 0, iade_riski: 0, koy: 0 },
-    lastSpoken: ""
+    summary: {},
+    lastSpoken: "",
+    activeOrder: null,
+    activeCardEl: null
   };
 
-  function getWaTemplate(order) {
-    const no = order.siparis_no || "";
-    const ad = order.musteri || "Müşterimiz";
-    const kp = order.kp || "";
-    const durum = (order.durum || "").toLowerCase();
+  function getOrderNo(o) {
+    return String(o.siparis_no ?? o.id ?? "").trim();
+  }
+  function getCustomer(o) {
+    return String(o.musteri ?? o.customer ?? o.alici_adi ?? "Müşterimiz").trim();
+  }
+  function getKp(o) {
+    return String(o.kp ?? o.kargo_no ?? o.kargo_takip_no ?? "").trim();
+  }
+  function getPhone10(o) {
+    const raw = String(o.telefon ?? o.phone ?? "").replace(/\D/g, "");
+    if (raw.startsWith("90") && raw.length === 12) return raw.slice(2);
+    if (raw.startsWith("0") && raw.length === 11) return raw.slice(1);
+    return raw;
+  }
+  function getStatus(o) {
+    return String(o.durum ?? o.status ?? o.guncel_durum ?? "").trim();
+  }
+  function isWaSent(o) {
+    const v = String(o.whatsapp_durumu ?? o.wa_durum ?? "").toLowerCase().trim();
+    return v === "gönderildi" || v === "gonderildi" || v === "sent" || o.wa_sent === true;
+  }
 
-    if (durum.includes("tamam") || durum.includes("teslim edildi")) {
+  function classifyOrder(o) {
+    const d = getStatus(o).toLowerCase();
+    const koyFlag = String(o.koy_dagitim ?? o.koy_dagitimi ?? "").toLowerCase();
+    if (koyFlag === "1" || koyFlag === "true" || koyFlag === "evet" || d.includes("köy") || d.includes("koy")) {
+      return "koy_dagitimi";
+    }
+    if (d.includes("teslim edildi") || d.includes("tamamlandı") || d.includes("tamamlandi")) {
+      return "teslim_edildi";
+    }
+    if (
+      d.includes("teslim edilemedi") ||
+      d.includes("sorun") ||
+      d.includes("iade") ||
+      d.includes("şube") ||
+      d.includes("sube") ||
+      d.includes("hatalı") ||
+      d.includes("hatali")
+    ) {
+      return "sorunlu";
+    }
+    if (d.includes("hazırlan") || d.includes("hazirlan") || d.includes("paketlen")) {
+      return "hazirlaniyor";
+    }
+    if (d.includes("bekliyor") || d.includes("beklen")) {
+      return "bekleniyor";
+    }
+    if (d.includes("kargo") || d.includes("yolda") || d.includes("çıkış") || d.includes("cikis") || d.includes("dağıtım") || d.includes("dagitim")) {
+      return "kargoda";
+    }
+    return "bekleniyor";
+  }
+
+  function getWaTemplate(order) {
+    const no = getOrderNo(order);
+    const ad = getCustomer(order);
+    const kp = getKp(order);
+    const cat = classifyOrder(order);
+
+    if (cat === "teslim_edildi") {
       return `Merhaba ${ad} 😊\n\n📦 Titan Kılıf Shop siparişiniz teslim edilmiştir. Güle güle kullanın!\n\n❤️ Kılıfınızın fotoğrafını bizimle paylaşır ve Instagram sayfamıza yorum bırakırsanız çok mutlu oluruz.\n📷 Instagram: https://instagram.com/titankilifshop\n\n🙏 Bizi tercih ettiğiniz için teşekkür ederiz!\n*Titan Kılıf Shop*`;
     }
-    if (durum.includes("teslim edilemedi") || durum.includes("şube") || durum.includes("sorun") || durum.includes("iade")) {
+    if (cat === "sorunlu") {
       return `⚠️ *KARGO TESLİM UYARISI*\nMerhaba ${ad},\n\n📦 *#${no}* numaralı siparişiniz adresinizde bulunamamanız nedeniyle teslim edilememiş ve PTT şubesinde beklemektedir.\n\n🔍 *Takip No:* ${kp}\n⏳ Kargonuzu *3 iş günü içinde* şubeden teslim almanız gerekmektedir. Aksi hâlde gönderi iade edilecektir.\n\n⚠️ *Önemli:* Kişiye özel ürünlerde yasal istisnalar saklı kalmak kaydıyla cayma hakkı bulunmamaktadır. Teslim almamak cayma hakkı oluşturmaz.\n\n🔗 Takip: https://www.ptt.gov.tr/\n*Titan Kılıf Shop*`;
     }
     return `Merhaba ${ad} 😊\n\n📦 *#${no}* numaralı siparişiniz kargoya verildi.\n\n🔍 *Takip No:* ${kp}\n🔗 Takip: https://www.ptt.gov.tr/\n\nBizi tercih ettiğiniz için teşekkür ederiz ❤️\n*Titan Kılıf Shop*`;
   }
 
+  function pickTurkishVoice() {
+    if (!("speechSynthesis" in window)) return null;
+    const voices = window.speechSynthesis.getVoices() || [];
+    return voices.find((v) => /tr(-|_)?TR/i.test(v.lang)) || voices.find((v) => /^tr/i.test(v.lang)) || null;
+  }
+
   function speakWithPrefix(text) {
-    const clean = String(text || "").trim();
-    const msg = clean.toLowerCase().startsWith("tabii ki haşmetlim")
-      ? clean
-      : `Tabii ki haşmetlim. ${clean}`;
+    const raw = String(text || "").trim();
+    const msg = raw.toLowerCase().startsWith("tabii ki haşmetlim")
+      ? raw
+      : `${PREFIX} ${raw}`.trim();
     state.lastSpoken = msg;
+
+    const voiceBox = document.querySelector("#voiceStatus, #voiceBox, [data-voice-status], .voice-status");
+    if (voiceBox) voiceBox.textContent = msg;
+
     if ("speechSynthesis" in window) {
       try {
         window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(msg);
-        u.lang = "tr-TR";
-        window.speechSynthesis.speak(u);
+        const utter = new SpeechSynthesisUtterance(msg);
+        utter.lang = "tr-TR";
+        const trVoice = pickTurkishVoice();
+        if (trVoice) utter.voice = trVoice;
+        window.speechSynthesis.speak(utter);
       } catch (_) {}
     }
     return msg;
@@ -49,20 +127,35 @@
   window.speakWithPrefix = speakWithPrefix;
   window.getWaTemplate = getWaTemplate;
 
+  if ("speechSynthesis" in window && !window._titanVoiceHooked) {
+    window._titanVoiceHooked = true;
+    window.speechSynthesis.onvoiceschanged = () => pickTurkishVoice();
+    const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+    window.speechSynthesis.speak = function (utt) {
+      if (utt && typeof utt.text === "string" && !utt.text.toLowerCase().startsWith("tabii ki haşmetlim")) {
+        utt.text = `${PREFIX} ${utt.text}`;
+      }
+      if (utt && !utt.lang) utt.lang = "tr-TR";
+      const v = pickTurkishVoice();
+      if (utt && v && !utt.voice) utt.voice = v;
+      return origSpeak(utt);
+    };
+  }
+
   function copyClipboard(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).catch(() => {});
     }
     try {
-      const el = document.createElement("textarea");
-      el.value = text;
-      el.style.position = "fixed";
-      el.style.opacity = "0";
-      document.body.appendChild(el);
-      el.focus();
-      el.select();
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
       document.execCommand("copy");
-      document.body.removeChild(el);
+      document.body.removeChild(ta);
     } catch (_) {}
   }
 
@@ -77,374 +170,319 @@
     return res.json();
   }
 
-  async function markWaSent(order) {
-    if (!order || !order.siparis_no) return;
-    await apiFetch(`/api/orders/${encodeURIComponent(order.siparis_no)}/wa-sent`, {
-      method: "POST"
-    });
+  async function markWaSentOnServer(order) {
+    const no = getOrderNo(order);
+    if (!no) return;
+    await apiFetch(`/api/orders/${encodeURIComponent(no)}/wa-sent`, { method: "POST" });
   }
 
-  function ensureShell() {
-    if (document.getElementById("titanRoot")) return;
-    document.body.style.cssText = "margin:0;background:#050d10;color:#e6f7f5;font-family:system-ui,-apple-system,sans-serif;";
-    document.body.innerHTML = `
-      <div id="titanRoot" style="max-width:520px;margin:0 auto;min-height:100vh;padding:12px 12px 84px 12px;box-sizing:border-box;">
-        <div style="display:flex;justify-content:space-between;align-items:center;background:#09171b;border:1px solid #16333a;border-radius:14px;padding:12px 14px;margin-bottom:12px;">
-          <div>
-            <div style="font-weight:800;font-size:14px;letter-spacing:.4px;">TITAN CORE // BKCASE</div>
-            <div id="titanConnText" style="font-size:11px;color:#67b7c4;">${state.apiBase.replace(/^https?:\/\//, "")} • BAĞLANIYOR</div>
-          </div>
-          <span id="titanBadge" style="background:#0d2b24;color:#2dd4bf;border:1px solid #145347;padding:5px 10px;border-radius:999px;font-size:11px;font-weight:700;">● CANLI</span>
+  function ensureWaModal() {
+    let modal = document.getElementById("titanWaModal");
+    if (modal) return modal;
+    modal = document.createElement("div");
+    modal.id = "titanWaModal";
+    modal.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:99999;display:none;align-items:center;justify-content:center;padding:14px;";
+    modal.innerHTML = `
+      <div style="width:100%;max-width:430px;background:#08161a;color:#e6f7f5;border:1px solid #1b3f47;border-radius:14px;padding:14px;box-sizing:border-box;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <strong id="titanWaTitle" style="font-size:13px;">WhatsApp Mesajı</strong>
+          <button id="titanWaClose" type="button" style="background:#132b31;color:#fff;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;">✕</button>
         </div>
-
-        <div id="viewCekirdek">
-          <div style="background:#09171b;border:1px solid #16333a;border-radius:16px;padding:16px;text-align:center;margin-bottom:12px;">
-            <button id="btnKonus" type="button" style="width:128px;height:128px;border-radius:50%;border:2px solid #22d3ee;background:radial-gradient(circle at 35% 30%,#38bdf8,#0284c7 65%,#083344);color:#fff;font-weight:800;font-size:15px;cursor:pointer;box-shadow:0 0 24px rgba(34,211,238,.25);">KONUŞ</button>
-            <div id="voiceBox" style="margin-top:12px;background:#061114;border:1px solid #132d33;border-radius:10px;padding:10px;font-size:12px;color:#cbd5e1;">
-              Çekirdeğe dokun ve konuş: "Bugün kaç sipariş var?" veya "Sorunlu var mı?" de.
-            </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:10px;">
-              <button data-ask="Bugün toplam kaç sipariş var?" type="button" style="background:#0c2026;color:#e2e8f0;border:1px solid #1d3f47;border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;">Kaç sipariş?</button>
-              <button data-ask="Sorunlu kargo var mı?" type="button" style="background:#0c2026;color:#e2e8f0;border:1px solid #1d3f47;border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;">Sorunlu var mı?</button>
-              <button data-ask="İade riski olan kaç sipariş var?" type="button" style="background:#0c2026;color:#e2e8f0;border:1px solid #1d3f47;border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;">İade riski</button>
-              <button id="btnTekrarOku" type="button" style="background:#0c2026;color:#e2e8f0;border:1px solid #1d3f47;border-radius:999px;padding:7px 12px;font-size:12px;cursor:pointer;">🔊 Tekrar Oku</button>
-            </div>
-          </div>
-
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">
-            <div style="background:#09171b;border:1px solid #16333a;border-radius:12px;padding:12px;">
-              <div style="font-size:11px;color:#94a3b8;">Toplam</div>
-              <div id="statTotal" style="font-size:22px;font-weight:800;color:#2dd4bf;margin-top:4px;">0</div>
-            </div>
-            <div style="background:#09171b;border:1px solid #16333a;border-radius:12px;padding:12px;">
-              <div style="font-size:11px;color:#94a3b8;">Yola Çıkan</div>
-              <div id="statYola" style="font-size:22px;font-weight:800;color:#38bdf8;margin-top:4px;">0</div>
-            </div>
-            <div style="background:#09171b;border:1px solid #16333a;border-radius:12px;padding:12px;">
-              <div style="font-size:11px;color:#94a3b8;">Sorunlu</div>
-              <div id="statSorun" style="font-size:22px;font-weight:800;color:#f87171;margin-top:4px;">0</div>
-            </div>
-          </div>
-
-          <div style="background:#09171b;border:1px solid #16333a;border-radius:14px;padding:12px;">
-            <div style="font-size:11px;font-weight:700;color:#7dd3fc;letter-spacing:.5px;margin-bottom:10px;">TARAMA & KONTROL</div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-              <button id="btnHizliTara" type="button" style="background:#06b6d4;color:#041318;font-weight:800;border:none;border-radius:10px;padding:10px;cursor:pointer;">⚡ Hızlı Tarama</button>
-              <button id="btnTumuTara" type="button" style="background:#0f262d;color:#e2e8f0;font-weight:700;border:1px solid #1e424c;border-radius:10px;padding:10px;cursor:pointer;">🔍 Tarama (Tümü)</button>
-              <button id="btnDurdur" type="button" style="background:#1c1418;color:#fca5a5;font-weight:700;border:1px solid #4c242b;border-radius:10px;padding:10px;cursor:pointer;">■ Durdur</button>
-              <button id="btnYenile" type="button" style="background:#0f262d;color:#e2e8f0;font-weight:700;border:1px solid #1e424c;border-radius:10px;padding:10px;cursor:pointer;">↻ Yenile</button>
-            </div>
-          </div>
+        <textarea id="titanWaText" rows="9" style="width:100%;box-sizing:border-box;background:#050f12;color:#e6f7f5;border:1px solid #1b3f47;border-radius:10px;padding:9px;font-size:12px;"></textarea>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button id="titanWaOpen" type="button" style="flex:1;background:#0284c7;color:#fff;border:none;border-radius:8px;padding:10px;font-weight:700;cursor:pointer;">WA Aç</button>
+          <button id="titanWaMark" type="button" style="flex:1;background:#16a34a;color:#fff;border:none;border-radius:8px;padding:10px;font-weight:700;cursor:pointer;">✓ Mesaj Gönderdim</button>
         </div>
+      </div>`;
+    document.body.appendChild(modal);
 
-        <div id="viewKuyruklar" style="display:none;">
-          <div style="background:#09171b;border:1px solid #16333a;border-radius:14px;padding:12px;margin-bottom:10px;">
-            <div style="font-size:12px;font-weight:800;color:#7dd3fc;margin-bottom:8px;">KUYRUK: SİPARİŞLER</div>
-            <input id="searchInput" type="text" placeholder="Sipariş no, müşteri adı, KP veya telefon..." style="width:100%;box-sizing:border-box;background:#051013;color:#fff;border:1px solid #1b3d46;border-radius:10px;padding:9px 11px;font-size:13px;margin-bottom:8px;" />
-            <input id="dateInput" type="date" style="width:100%;box-sizing:border-box;background:#051013;color:#fff;border:1px solid #1b3d46;border-radius:10px;padding:8px 11px;font-size:12px;" />
-          </div>
-          <div id="ordersList"></div>
-        </div>
-
-        <div id="viewRaporlar" style="display:none;background:#09171b;border:1px solid #16333a;border-radius:14px;padding:14px;">
-          <div style="font-weight:800;margin-bottom:8px;">ÖZET RAPOR</div>
-          <div id="reportText" style="font-size:13px;line-height:1.6;color:#cbd5e1;">Yükleniyor...</div>
-        </div>
-
-        <div id="viewAyarlar" style="display:none;background:#09171b;border:1px solid #16333a;border-radius:14px;padding:14px;">
-          <div style="font-weight:800;margin-bottom:10px;">BAĞLANTI AYARLARI</div>
-          <label style="font-size:12px;color:#94a3b8;">API URL</label>
-          <input id="cfgUrl" type="text" value="${state.apiBase}" style="width:100%;box-sizing:border-box;background:#051013;color:#fff;border:1px solid #1b3d46;border-radius:10px;padding:9px;margin:4px 0 10px 0;" />
-          <label style="font-size:12px;color:#94a3b8;">API KEY</label>
-          <input id="cfgKey" type="text" value="${state.apiKey}" style="width:100%;box-sizing:border-box;background:#051013;color:#fff;border:1px solid #1b3d46;border-radius:10px;padding:9px;margin:4px 0 12px 0;" />
-          <button id="btnSaveCfg" type="button" style="width:100%;background:#16a34a;color:#fff;font-weight:800;border:none;border-radius:10px;padding:10px;cursor:pointer;">Kaydet ve Yenile</button>
-        </div>
-
-        <div id="titanWaModal" style="position:fixed;inset:0;background:rgba(0,0,0,.82);z-index:99999;display:none;align-items:center;justify-content:center;padding:14px;">
-          <div style="width:100%;max-width:420px;background:#0b1619;color:#e6f7f5;border:1px solid #1e4247;border-radius:14px;padding:14px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-              <strong id="titanWaTitle" style="font-size:13px;">WhatsApp</strong>
-              <button id="titanWaClose" type="button" style="background:#16292e;color:#fff;border:none;border-radius:8px;padding:4px 10px;cursor:pointer;">✕</button>
-            </div>
-            <textarea id="titanWaText" rows="9" style="width:100%;box-sizing:border-box;background:#071013;color:#e6f7f5;border:1px solid #1e4247;border-radius:10px;padding:9px;font-size:12px;"></textarea>
-            <div style="display:flex;gap:8px;margin-top:10px;">
-              <button id="titanWaOpen" type="button" style="flex:1;background:#0284c7;color:#fff;border:none;border-radius:8px;padding:10px;font-weight:700;cursor:pointer;">WA Aç</button>
-              <button id="titanWaMark" type="button" style="flex:1;background:#16a34a;color:#fff;border:none;border-radius:8px;padding:10px;font-weight:700;cursor:pointer;">✓ Mesaj Gönderdim</button>
-            </div>
-          </div>
-        </div>
-
-        <nav style="position:fixed;left:0;right:0;bottom:0;background:#071317;border-top:1px solid #16333a;display:grid;grid-template-columns:repeat(4,1fr);padding:8px 6px;z-index:999;">
-          <button data-tab="cekirdek" type="button" style="background:#0e2930;color:#2dd4bf;border:none;border-radius:10px;padding:8px 4px;font-size:12px;font-weight:700;cursor:pointer;">Çekirdek</button>
-          <button data-tab="kuyruklar" type="button" style="background:transparent;color:#94a3b8;border:none;border-radius:10px;padding:8px 4px;font-size:12px;font-weight:700;cursor:pointer;">Kuyruklar</button>
-          <button data-tab="raporlar" type="button" style="background:transparent;color:#94a3b8;border:none;border-radius:10px;padding:8px 4px;font-size:12px;font-weight:700;cursor:pointer;">Raporlar</button>
-          <button data-tab="ayarlar" type="button" style="background:transparent;color:#94a3b8;border:none;border-radius:10px;padding:8px 4px;font-size:12px;font-weight:700;cursor:pointer;">Ayarlar</button>
-        </nav>
-      </div>
-    `;
-  }
-
-  function renderStats() {
-    const s = state.summary || {};
-    const elTotal = document.getElementById("statTotal");
-    const elYola = document.getElementById("statYola");
-    const elSorun = document.getElementById("statSorun");
-    if (elTotal) elTotal.textContent = s.total ?? state.orders.length ?? 0;
-    if (elYola) elYola.textContent = s.yola_cikan ?? 0;
-    if (elSorun) elSorun.textContent = s.sorunlu ?? 0;
-
-    const rep = document.getElementById("reportText");
-    if (rep) {
-      rep.innerHTML = `Toplam Sipariş: <b>${s.total ?? 0}</b><br>Yola Çıkan: <b>${s.yola_cikan ?? 0}</b><br>Sorunlu: <b>${s.sorunlu ?? 0}</b><br>Teslim: <b>${s.teslim ?? 0}</b><br>İade Riski: <b>${s.iade_riski ?? 0}</b>`;
-    }
-  }
-
-  function renderOrders() {
-    const list = document.getElementById("ordersList");
-    if (!list) return;
-    const q = (state.search || "").toLowerCase().trim();
-    const d = (state.dateFilter || "").trim();
-
-    const filtered = (state.orders || []).filter((o) => {
-      const no = String(o.siparis_no || o.id || "");
-      const ad = String(o.musteri || o.customer || o.alici_adi || "");
-      const kp = String(o.kp || o.kargo_no || o.kargo_takip_no || "");
-      const tel = String(o.telefon || o.phone || "");
-      const tarih = String(o.tarih || "");
-      const waDurum = String(o.whatsapp_durumu || "").toLowerCase();
-      if (waDurum === "gönderildi") return false;
-      if (d && !tarih.includes(d)) return false;
-      if (!q) return true;
-      return (
-        no.toLowerCase().includes(q) ||
-        ad.toLowerCase().includes(q) ||
-        kp.toLowerCase().includes(q) ||
-        tel.toLowerCase().includes(q)
-      );
+    modal.querySelector("#titanWaClose").addEventListener("click", () => {
+      modal.style.display = "none";
     });
 
-    if (!filtered.length) {
-      list.innerHTML = `<div style="background:#09171b;border:1px solid #16333a;border-radius:12px;padding:16px;text-align:center;color:#94a3b8;font-size:13px;">Kayıt bulunamadı.</div>`;
-      return;
-    }
-
-    list.innerHTML = filtered.slice(0, 80).map((o) => {
-      const no = o.siparis_no || o.id || "";
-      const ad = o.musteri || o.customer || o.alici_adi || "Müşteri";
-      const kp = o.kp || o.kargo_no || o.kargo_takip_no || "";
-      const tel = o.telefon || o.phone || "";
-      const durum = o.durum || o.status || o.guncel_durum || "Kargoda";
-      return `
-        <div class="titan-order-card" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#09171b;border:1px solid #16333a;border-radius:12px;padding:11px 12px;margin-bottom:8px;">
-          <div style="min-width:0;flex:1;">
-            <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${no} • ${ad}</div>
-            <div style="font-size:11px;color:#94a3b8;margin-top:3px;">${kp}${kp && tel ? " • " : ""}${tel}</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;">
-            <button type="button" class="titan-wa-btn" data-no="${encodeURIComponent(no)}" style="background:#0f292e;color:#38bdf8;border:1px solid #1e4d57;border-radius:8px;padding:7px 10px;font-weight:800;font-size:12px;cursor:pointer;">WA</button>
-            <span style="background:#0d2630;color:#7dd3fc;border:1px solid #194454;border-radius:999px;padding:5px 9px;font-size:11px;font-weight:700;">${durum}</span>
-          </div>
-        </div>
-      `;
-    }).join("");
-
-    list.querySelectorAll(".titan-wa-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const no = decodeURIComponent(btn.getAttribute("data-no") || "");
-        const order = (state.orders || []).find((x) => String(x.siparis_no || x.id || "") === no) || { siparis_no: no };
-        const card = btn.closest(".titan-order-card");
-        openWaModal(order, card);
-      });
-    });
-  }
-
-  function openWaModal(order, cardEl) {
-    const modal = document.getElementById("titanWaModal");
-    const ta = document.getElementById("titanWaText");
-    const title = document.getElementById("titanWaTitle");
-    const openBtn = document.getElementById("titanWaOpen");
-    const markBtn = document.getElementById("titanWaMark");
-    if (!modal || !ta || !title || !openBtn || !markBtn) return;
-
-    const no = order.siparis_no || order.id || "";
-    const ad = order.musteri || order.customer || order.alici_adi || "Müşterimiz";
-    const kp = order.kp || order.kargo_no || order.kargo_takip_no || "";
-    const telRaw = String(order.telefon || order.phone || "").replace(/\D/g, "");
-    const tel10 = telRaw.startsWith("90") && telRaw.length === 12 ? telRaw.slice(2) : telRaw;
-    const durum = order.durum || order.status || order.guncel_durum || "";
-
-    const normOrder = { siparis_no: no, musteri: ad, kp, telefon: tel10, durum };
-    title.textContent = `#${no} • ${ad}`;
-    ta.value = getWaTemplate(normOrder);
-
-    openBtn.onclick = () => {
-      const finalMsg = ta.value;
+    modal.querySelector("#titanWaOpen").addEventListener("click", () => {
+      const ta = modal.querySelector("#titanWaText");
+      const finalMsg = ta ? ta.value : "";
       copyClipboard(finalMsg);
+      const tel10 = state.activeOrder ? getPhone10(state.activeOrder) : "";
       const phone = tel10 ? `90${tel10}` : "";
       const enc = encodeURIComponent(finalMsg);
       window.location.href = phone
         ? `https://api.whatsapp.com/send?phone=${phone}&text=${enc}`
         : `https://api.whatsapp.com/send?text=${enc}`;
-    };
+    });
 
-    markBtn.disabled = false;
-    markBtn.textContent = "✓ Mesaj Gönderdim";
-    markBtn.onclick = async () => {
+    modal.querySelector("#titanWaMark").addEventListener("click", async () => {
+      const markBtn = modal.querySelector("#titanWaMark");
+      const ord = state.activeOrder;
+      const cardEl = state.activeCardEl;
+      if (!ord) return;
       markBtn.disabled = true;
       markBtn.textContent = "Kaydediliyor...";
-      try { await markWaSent(normOrder); } catch (_) {}
-      state.orders = (state.orders || []).filter((x) => String(x.siparis_no || x.id || "") !== String(no));
-      if (cardEl) cardEl.remove();
+      try { await markWaSentOnServer(ord); } catch (_) {}
+      const targetNo = getOrderNo(ord);
+      ord.whatsapp_durumu = "Gönderildi";
+      state.orders = (state.orders || []).filter((x) => getOrderNo(x) !== targetNo);
+      if (cardEl && cardEl.remove) cardEl.remove();
+      renderOrdersUI();
+      markBtn.disabled = false;
+      markBtn.textContent = "✓ Mesaj Gönderdim";
       modal.style.display = "none";
-    };
+    });
 
+    return modal;
+  }
+
+  function openWaForOrder(order, cardEl) {
+    const modal = ensureWaModal();
+    state.activeOrder = order;
+    state.activeCardEl = cardEl || null;
+    modal.querySelector("#titanWaTitle").textContent = `#${getOrderNo(order)} • ${getCustomer(order)}`;
+    modal.querySelector("#titanWaText").value = getWaTemplate(order);
     modal.style.display = "flex";
   }
 
-  async function refreshAll() {
-    const connEl = document.getElementById("titanConnText");
-    const badgeEl = document.getElementById("titanBadge");
-    try {
-      const [sumRes, ordRes] = await Promise.all([
-        apiFetch("/api/summary"),
-        apiFetch("/api/orders")
-      ]);
-      state.summary = sumRes || state.summary;
-      state.orders = Array.isArray(ordRes) ? ordRes : (ordRes.orders || ordRes.data || []);
-      if (connEl) connEl.textContent = `${state.apiBase.replace(/^https?:\/\//, "")} • BAĞLI`;
-      if (badgeEl) {
-        badgeEl.textContent = "● CANLI";
-        badgeEl.style.color = "#2dd4bf";
-      }
-      renderStats();
-      renderOrders();
-    } catch (err) {
-      if (connEl) connEl.textContent = `${state.apiBase.replace(/^https?:\/\//, "")} • BAĞLANTI YOK`;
-      if (badgeEl) {
-        badgeEl.textContent = "● ÇEVRİMDIŞI";
-        badgeEl.style.color = "#f87171";
-      }
-    }
-  }
-
-  function setTab(tabName) {
-    state.tab = tabName;
-    document.getElementById("viewCekirdek").style.display = tabName === "cekirdek" ? "block" : "none";
-    document.getElementById("viewKuyruklar").style.display = tabName === "kuyruklar" ? "block" : "none";
-    document.getElementById("viewRaporlar").style.display = tabName === "raporlar" ? "block" : "none";
-    document.getElementById("viewAyarlar").style.display = tabName === "ayarlar" ? "block" : "none";
-
-    document.querySelectorAll("nav button[data-tab]").forEach((b) => {
-      const active = b.getAttribute("data-tab") === tabName;
-      b.style.background = active ? "#0e2930" : "transparent";
-      b.style.color = active ? "#2dd4bf" : "#94a3b8";
+  function getFilteredPendingOrders() {
+    const q = (state.search || "").toLowerCase().trim();
+    const d = (state.dateFilter || "").trim();
+    return (state.orders || []).filter((o) => {
+      if (isWaSent(o)) return false;
+      const cat = classifyOrder(o);
+      if (state.activeCategory !== "all" && cat !== state.activeCategory) return false;
+      const tarih = String(o.tarih || "");
+      if (d && !tarih.includes(d)) return false;
+      if (!q) return true;
+      const blob = `${getOrderNo(o)} ${getCustomer(o)} ${getKp(o)} ${getPhone10(o)} ${getStatus(o)}`.toLowerCase();
+      return blob.includes(q);
     });
-    if (tabName === "kuyruklar") renderOrders();
-    if (tabName === "raporlar") renderStats();
   }
 
-  function answerQuestion(q) {
-    const ql = (q || "").toLowerCase();
-    const s = state.summary || {};
-    let reply = `Toplam ${s.total ?? 0} sipariş, ${s.yola_cikan ?? 0} yola çıkan ve ${s.sorunlu ?? 0} sorunlu sipariş var.`;
-    if (ql.includes("sorun")) {
-      reply = `Şu an ${s.sorunlu ?? 0} sorunlu kargo görünüyor.`;
-    } else if (ql.includes("iade")) {
-      reply = `İade riski taşıyan ${s.iade_riski ?? 0} sipariş bulunuyor.`;
+  function ensureQueueControls() {
+    const listContainer =
+      document.querySelector("#ordersList, #queueList, [data-orders-list], .orders-list") ||
+      document.querySelector("main, .app, #app, body");
+    if (!listContainer) return null;
+
+    let bar = document.getElementById("titanQueueBar");
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "titanQueueBar";
+      bar.style.cssText = "margin:10px 0;padding:10px;border-radius:12px;background:rgba(9,23,27,.92);border:1px solid rgba(34,211,238,.22);";
+      bar.innerHTML = `
+        <div id="titanCatTabs" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <span id="titanPendingCount" style="font-size:12px;color:#94a3b8;font-weight:700;">Mesaj Bekleyen: 0</span>
+          <button id="btnAllWaSent" type="button" style="background:#16a34a;color:#fff;border:none;border-radius:8px;padding:8px 12px;font-size:12px;font-weight:800;cursor:pointer;">✓ Tümüne Mesaj Attım</button>
+        </div>
+      `;
+      listContainer.parentNode.insertBefore(bar, listContainer);
+
+      bar.querySelector("#btnAllWaSent").addEventListener("click", async () => {
+        const pending = getFilteredPendingOrders();
+        if (!pending.length) {
+          speakWithPrefix("Mesaj bekleyen sipariş bulunmuyor.");
+          return;
+        }
+        const btn = bar.querySelector("#btnAllWaSent");
+        btn.disabled = true;
+        btn.textContent = "İşleniyor...";
+        const markedNos = new Set();
+        for (const ord of pending) {
+          const no = getOrderNo(ord);
+          markedNos.add(no);
+          ord.whatsapp_durumu = "Gönderildi";
+          try { await markWaSentOnServer(ord); } catch (_) {}
+        }
+        state.orders = (state.orders || []).filter((x) => !markedNos.has(getOrderNo(x)));
+        renderOrdersUI();
+        speakWithPrefix(`${markedNos.size} sipariş gönderildi işaretlendi, mesaj bekleyenler listede kaldı.`);
+        btn.disabled = false;
+        btn.textContent = "✓ Tümüne Mesaj Attım";
+      });
     }
-    const spoken = speakWithPrefix(reply);
-    const box = document.getElementById("voiceBox");
-    if (box) box.textContent = spoken;
+
+    const tabsEl = bar.querySelector("#titanCatTabs");
+    const allBtnDefs = [{ key: "all", label: "Tümü" }].concat(CATEGORIES);
+    tabsEl.innerHTML = allBtnDefs.map((c) => {
+      const active = state.activeCategory === c.key;
+      return `<button type="button" data-cat="${c.key}" style="padding:6px 10px;border-radius:999px;font-size:11px;font-weight:700;cursor:pointer;border:1px solid ${active ? "#22d3ee" : "#1e3a42"};background:${active ? "#0e2d35" : "#071317"};color:${active ? "#22d3ee" : "#cbd5e1"};">${c.label}</button>`;
+    }).join("");
+
+    tabsEl.querySelectorAll("button[data-cat]").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.activeCategory = b.getAttribute("data-cat") || "all";
+        renderOrdersUI();
+      });
+    });
+
+    return listContainer;
   }
 
-  function startVoiceListen() {
+  function renderOrdersUI() {
+    const container = ensureQueueControls();
+    const pending = getFilteredPendingOrders();
+    const countEl = document.getElementById("titanPendingCount");
+    if (countEl) countEl.textContent = `Mesaj Bekleyen: ${pending.length}`;
+
+    if (!container) return;
+    if (container.id === "ordersList" || container.id === "queueList" || container.hasAttribute("data-orders-list")) {
+      if (!pending.length) {
+        container.innerHTML = `<div style="padding:14px;text-align:center;color:#94a3b8;font-size:12px;">Mesaj bekleyen sipariş kalmadı.</div>`;
+        return;
+      }
+      container.innerHTML = pending.slice(0, 100).map((o) => {
+        const no = getOrderNo(o);
+        const ad = getCustomer(o);
+        const kp = getKp(o);
+        const tel = getPhone10(o);
+        const durum = getStatus(o) || "Kargoda";
+        return `
+          <div class="titan-order-row" data-no="${encodeURIComponent(no)}" style="display:flex;justify-content:space-between;align-items:center;gap:8px;background:#09171b;border:1px solid #16333a;border-radius:12px;padding:10px 12px;margin-bottom:8px;">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${no} • ${ad}</div>
+              <div style="font-size:11px;color:#94a3b8;margin-top:2px;">${kp}${kp && tel ? " • " : ""}${tel}</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="titan-wa-trigger" data-no="${encodeURIComponent(no)}" style="background:#0f292e;color:#38bdf8;border:1px solid #1e4d57;border-radius:8px;padding:6px 10px;font-weight:800;font-size:12px;cursor:pointer;">WA</button>
+              <span style="background:#0d2630;color:#7dd3fc;border:1px solid #194454;border-radius:999px;padding:4px 9px;font-size:11px;font-weight:700;">${durum}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      container.querySelectorAll(".titan-wa-trigger").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const no = decodeURIComponent(btn.getAttribute("data-no") || "");
+          const ord = (state.orders || []).find((x) => getOrderNo(x) === no) || { siparis_no: no };
+          openWaForOrder(ord, btn.closest(".titan-order-row"));
+        });
+      });
+    }
+  }
+
+  function handleVoiceQuery(text) {
+    const q = String(text || "").toLowerCase();
+    const s = state.summary || {};
+    const pendingCount = (state.orders || []).filter((o) => !isWaSent(o)).length;
+    let reply = `Toplam ${s.total ?? state.orders.length ?? 0} sipariş ve ${pendingCount} mesaj bekleyen kayıt var.`;
+    if (q.includes("sorun")) {
+      reply = `${s.sorunlu ?? 0} sorunlu kargo bulunuyor.`;
+    } else if (q.includes("teslim")) {
+      reply = `${s.teslim ?? 0} teslim edilmiş sipariş bulunuyor.`;
+    } else if (q.includes("iade")) {
+      reply = `${s.iade_riski ?? 0} iade riskli sipariş bulunuyor.`;
+    }
+    return speakWithPrefix(reply);
+  }
+
+  function startMic() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const box = document.getElementById("voiceBox");
     if (!SR) {
-      answerQuestion("Bugün toplam kaç sipariş var?");
+      handleVoiceQuery("toplam sipariş");
       return;
     }
     const rec = new SR();
     rec.lang = "tr-TR";
-    if (box) box.textContent = "Dinleniyor...";
+    rec.interimResults = false;
     rec.onresult = (ev) => {
-      const txt = ev.results?.[0]?.[0]?.transcript || "";
-      answerQuestion(txt);
+      const spoken = ev.results?.[0]?.[0]?.transcript || "";
+      handleVoiceQuery(spoken);
     };
-    rec.onerror = () => {
-      answerQuestion("Bugün toplam kaç sipariş var?");
-    };
+    rec.onerror = () => handleVoiceQuery("toplam sipariş");
     rec.start();
   }
 
-  function bindEvents() {
-    document.querySelectorAll("nav button[data-tab]").forEach((b) => {
-      b.addEventListener("click", () => setTab(b.getAttribute("data-tab")));
-    });
-
-    document.getElementById("titanWaClose").addEventListener("click", () => {
-      document.getElementById("titanWaModal").style.display = "none";
-    });
-
-    document.getElementById("btnKonus").addEventListener("click", startVoiceListen);
-    document.getElementById("btnTekrarOku").addEventListener("click", () => {
-      speakWithPrefix(state.lastSpoken || "Toplam sipariş durumu hazır.");
-    });
-
-    document.querySelectorAll("button[data-ask]").forEach((b) => {
-      b.addEventListener("click", () => answerQuestion(b.getAttribute("data-ask")));
-    });
-
-    document.getElementById("btnYenile").addEventListener("click", refreshAll);
-
-    document.getElementById("btnHizliTara").addEventListener("click", async () => {
-      try { await apiFetch("/api/run-bot", { method: "POST" }); } catch (_) {}
-      speakWithPrefix("Hızlı tarama başlatıldı.");
-      setTimeout(refreshAll, 1200);
-    });
-
-    document.getElementById("btnTumuTara").addEventListener("click", async () => {
-      try { await apiFetch("/api/run-bot", { method: "POST" }); } catch (_) {}
-      speakWithPrefix("Tüm sipariş taraması başlatıldı.");
-      setTimeout(refreshAll, 1200);
-    });
-
-    document.getElementById("btnDurdur").addEventListener("click", async () => {
-      try { await apiFetch("/api/stop-bot", { method: "POST" }); } catch (_) {}
-      speakWithPrefix("Tarama durduruldu.");
-    });
-
-    document.getElementById("searchInput").addEventListener("input", (e) => {
-      state.search = e.target.value;
-      renderOrders();
-    });
-
-    document.getElementById("dateInput").addEventListener("change", (e) => {
-      const v = e.target.value;
-      if (v && v.includes("-")) {
-        const parts = v.split("-");
-        state.dateFilter = `${parts[2]}.${parts[1]}.${parts[0]}`;
-      } else {
-        state.dateFilter = v;
-      }
-      renderOrders();
-    });
-
-    document.getElementById("btnSaveCfg").addEventListener("click", () => {
-      const u = (document.getElementById("cfgUrl").value || DEFAULT_API).trim();
-      const k = (document.getElementById("cfgKey").value || DEFAULT_KEY).trim();
-      state.apiBase = u;
-      state.apiKey = k;
-      localStorage.setItem("titan_api_url", u);
-      localStorage.setItem("titan_api_key", k);
-      setTab("cekirdek");
-      refreshAll();
-    });
+  async function syncFromVds() {
+    try {
+      const [sumData, ordData] = await Promise.all([
+        apiFetch("/api/summary"),
+        apiFetch("/api/orders")
+      ]);
+      state.summary = sumData || {};
+      const list = Array.isArray(ordData) ? ordData : (ordData.orders || ordData.data || []);
+      state.orders = list.filter((o) => !isWaSent(o));
+      renderOrdersUI();
+    } catch (_) {}
   }
 
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("button, a");
+    if (!btn || btn.closest("#titanWaModal") || btn.closest("#titanQueueBar")) return;
+
+    const txt = (btn.textContent || "").trim().toLowerCase();
+    const id = (btn.id || "").toLowerCase();
+
+    if (txt === "wa" || txt.includes("whatsapp")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      let cur = btn.parentElement;
+      let card = null;
+      for (let i = 0; i < 6 && cur; i++) {
+        const t = (cur.innerText || "").trim();
+        if (/\bKP\d{6,}\b/i.test(t) || /\b5\d{9}\b/.test(t.replace(/\s+/g, ""))) {
+          card = cur;
+          break;
+        }
+        cur = cur.parentElement;
+      }
+      const raw = card ? card.innerText : "";
+      const noMatch = raw.match(/\b(\d{3,6})\b/);
+      const kpMatch = raw.match(/\b(KP\d+)\b/i);
+      const telMatch = raw.replace(/\s+/g, "").match(/(?:90)?(5\d{9})/);
+      const lines = raw.split("\n").map((s) => s.trim()).filter(Boolean);
+      const nameLine = lines.find((l) => !/^\d+$/.test(l) && !/^KP\d+/i.test(l) && !/kargoda|teslim|bekliyor|hazır|wa/i.test(l)) || "Müşterimiz";
+      const foundNo = noMatch ? noMatch[1] : "";
+      const matched = (state.orders || []).find((o) => getOrderNo(o) === foundNo);
+      const orderObj = matched || {
+        siparis_no: foundNo,
+        musteri: nameLine,
+        kp: kpMatch ? kpMatch[1] : "",
+        telefon: telMatch ? telMatch[1] : "",
+        durum: raw
+      };
+      openWaForOrder(orderObj, card);
+      return;
+    }
+
+    if (id.includes("konus") || id.includes("talk") || id.includes("mic") || txt === "konuş") {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      startMic();
+      return;
+    }
+
+    if (id.includes("tekrar") || txt.includes("tekrar oku")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      speakWithPrefix(state.lastSpoken || "Hazırım haşmetlim.");
+      return;
+    }
+
+    if (txt.includes("kaç sipariş") || txt.includes("sorunlu var mı") || txt.includes("iade riski")) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      handleVoiceQuery(txt);
+    }
+  }, true);
+
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!el) return;
+    if (el.type === "search" || (el.placeholder || "").toLowerCase().includes("sipariş") || el.id.toLowerCase().includes("search")) {
+      state.search = el.value || "";
+      renderOrdersUI();
+    } else if (el.type === "date" || el.id.toLowerCase().includes("date")) {
+      const v = el.value || "";
+      state.dateFilter = v.includes("-") ? v.split("-").reverse().join(".") : v;
+      renderOrdersUI();
+    }
+  });
+
   document.addEventListener("DOMContentLoaded", () => {
-    ensureShell();
-    bindEvents();
-    refreshAll();
+    ensureWaModal();
+    ensureQueueControls();
+    syncFromVds();
   });
 })();
