@@ -1,0 +1,406 @@
+const state = {
+  theme: localStorage.getItem("titan_theme") || "cyan",
+  apiBase: localStorage.getItem("titan_api_base") || "http://93.177.102.148:5000",
+  apiKey: localStorage.getItem("titan_api_key") || "",
+  persona: localStorage.getItem("titan_persona") || "nova",
+  voiceName: localStorage.getItem("titan_voice_name") || "",
+  rate: parseFloat(localStorage.getItem("titan_rate") || "1.02"),
+  pitch: parseFloat(localStorage.getItem("titan_pitch") || "1.05"),
+  demoMode: localStorage.getItem("titan_demo") === "true",
+  queue: "all",
+  summary: { total: 0, yola_cikan: 0, sorunlu: 0, koy: 0, iade_riski: 0, teslim: 0, iade: 0 },
+  orders: [],
+  lastSpeech: ""
+};
+
+function logMsg(msg) {
+  const box = document.getElementById("logBox");
+  if (!box) return;
+  const time = new Date().toLocaleTimeString("tr-TR", { hour12: false });
+  const line = document.createElement("div");
+  line.textContent = `[${time}] ${msg}`;
+  box.prepend(line);
+}
+
+function playTone(freq = 680, dur = 0.08) {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + dur);
+  } catch (e) {}
+}
+
+function setTheme(name) {
+  state.theme = name;
+  localStorage.setItem("titan_theme", name);
+  if (name === "cyan") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", name);
+  document.querySelectorAll(".theme-card").forEach(el => {
+    el.classList.toggle("active", el.dataset.themeVal === name);
+  });
+  playTone(760, 0.07);
+  logMsg(`Tema aktif edildi: ${name}`);
+}
+
+function switchTab(tab) {
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  document.querySelectorAll(".nav-btn").forEach(b => b.classList.remove("active"));
+  document.getElementById(`view-${tab}`).classList.add("active");
+  document.querySelector(`.nav-btn[data-tab="${tab}"]`).classList.add("active");
+}
+
+function openQueue(q) {
+  state.queue = q;
+  const labels = {
+    all: "Genel / Tümü",
+    yola_cikan: "Yola Çıkanlar",
+    sorunlu: "Sorunlu Siparişler",
+    koy: "Köy Dağıtımı",
+    iade_riski: "İade Riski",
+    teslim: "Teslim Mesajı",
+    iade: "İade"
+  };
+  document.getElementById("queueHeader").textContent = `Kuyruk: ${labels[q] || q}`;
+  switchTab("queues");
+  renderOrders();
+}
+
+function headers() {
+  const h = { "Content-Type": "application/json" };
+  if (state.apiKey) h["X-API-Key"] = state.apiKey;
+  return h;
+}
+
+async function apiGet(path) {
+  if (state.demoMode) {
+    if (path === "/api/summary") {
+      return { total: 48, yola_cikan: 31, sorunlu: 3, koy: 4, iade_riski: 2, teslim: 16, iade: 1 };
+    }
+    return [
+      { id: "SP-901", customer: "Ahmet Yılmaz", phone: "0532 000 00 01", status: "Sorunlu", queue: "sorunlu", kp: "KP270198201" },
+      { id: "SP-902", customer: "Elif Demir", phone: "0533 000 00 02", status: "İade Riski", queue: "iade_riski", kp: "KP270198202" },
+      { id: "SP-903", customer: "Mert Kaya", phone: "0534 000 00 03", status: "Yola Çıktı", queue: "yola_cikan", kp: "KP270198203" },
+      { id: "SP-904", customer: "Zeynep Arslan", phone: "0535 000 00 04", status: "Köy", queue: "koy", kp: "KP270198204" }
+    ];
+  }
+  const res = await fetch(`${state.apiBase}${path}`, { headers: headers() });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return await res.json();
+}
+
+async function refreshAll() {
+  try {
+    const s = await apiGet("/api/summary");
+    state.summary = { ...state.summary, ...s };
+    const o = await apiGet("/api/orders");
+    state.orders = Array.isArray(o) ? o : (o.orders || []);
+    document.getElementById("connDot").style.background = "var(--ok)";
+    document.getElementById("connStatus").textContent = state.demoMode ? "DEMO VERİ AKTİF" : `${state.apiBase.replace(/^https?:\/\//, "")}`;
+    logMsg(`Senkron tamam: Toplam ${state.summary.total}, Sorunlu ${state.summary.sorunlu}`);
+  } catch (e) {
+    document.getElementById("connDot").style.background = "var(--bad)";
+    document.getElementById("connStatus").textContent = "BAĞLANTI BEKLENİYOR";
+    logMsg(`API uyarısı: ${e.message}`);
+  }
+  renderSummary();
+  renderOrders();
+  renderCharts();
+}
+
+function renderSummary() {
+  const s = state.summary;
+  document.getElementById("cnt-total").textContent = s.total ?? 0;
+  document.getElementById("cnt-yola").textContent = s.yola_cikan ?? 0;
+  document.getElementById("cnt-sorunlu").textContent = s.sorunlu ?? 0;
+  document.getElementById("q-yola").textContent = s.yola_cikan ?? 0;
+  document.getElementById("q-sorunlu").textContent = s.sorunlu ?? 0;
+  document.getElementById("q-koy").textContent = s.koy ?? 0;
+  document.getElementById("q-risk").textContent = s.iade_riski ?? 0;
+  document.getElementById("q-teslim").textContent = s.teslim ?? 0;
+  document.getElementById("q-iade").textContent = s.iade ?? 0;
+}
+
+function renderOrders() {
+  const qTerm = (document.getElementById("searchInput").value || "").toLowerCase().trim();
+  const dateFilter = (document.getElementById("dateFilterInput")?.value || "").trim();
+  const list = document.getElementById("ordersList");
+  const filtered = state.orders.filter(item => {
+    const blob = JSON.stringify(item).toLowerCase();
+    const matchQueue = state.queue === "all" || blob.includes(state.queue.replace("_", " ")) || blob.includes(state.queue);
+    const matchSearch = !qTerm || blob.includes(qTerm);
+    const matchDate = !dateFilter || blob.includes(dateFilter);
+    return matchQueue && matchSearch && matchDate;
+  });
+
+  if (!filtered.length) {
+    list.innerHTML = `<div class="order-item"><span>Bu filtrede kayıt bulunamadı.</span></div>`;
+    return;
+  }
+
+  list.innerHTML = filtered.slice(0, 50).map(o => {
+    const phone = (o.phone || o.telefon || "").replace(/\D/g, "");
+    const waPhone = phone.startsWith("0") ? "9" + phone : phone;
+    const waLink = waPhone ? `<a class="chip" style="text-decoration:none" href="https://wa.me/${waPhone}" target="_blank">WA</a>` : "";
+    return `
+      <div class="order-item">
+        <div>
+          <b>${o.id || o.siparis_no || "Sipariş"}</b> • ${o.customer || o.musteri || ""}<br/>
+          <span style="color:var(--muted)">${o.kp || o.kargo_no || ""} • ${o.phone || o.telefon || ""}</span>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          ${waLink}
+          <span class="badge">${o.status || o.durum || "Kayıt"}</span>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+function renderCharts() {
+  const s = state.summary;
+  const items = [
+    ["Yola Çıkan", s.yola_cikan || 0],
+    ["Sorunlu", s.sorunlu || 0],
+    ["Köy", s.koy || 0],
+    ["İade Riski", s.iade_riski || 0],
+    ["Teslim Mesajı", s.teslim || 0],
+    ["İade", s.iade || 0]
+  ];
+  const maxVal = Math.max(1, ...items.map(x => x[1]));
+  document.getElementById("barsBox").innerHTML = items.map(([label, val]) => {
+    const pct = Math.min(100, Math.round((val / maxVal) * 100));
+    return `
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px;">
+          <span>${label}</span><b>${val}</b>
+        </div>
+        <div style="height:8px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;">
+          <div style="width:${pct}%;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));"></div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  const total = Math.max(1, s.total || 1);
+  const okPct = Math.round(((s.yola_cikan || 0) / total) * 100);
+  const badPct = Math.round((((s.sorunlu || 0) + (s.iade_riski || 0)) / total) * 100);
+  document.getElementById("healthStats").innerHTML = `
+    <div style="font-size:12px;line-height:1.6;">
+      <div>• Aktif Yola Çıkan Oranı: <b>%${okPct}</b></div>
+      <div>• Risk & Sorunlu Oranı: <b style="color:var(--bad)">%${badPct}</b></div>
+      <div>• Zamanlayıcı: <b>Sabah 09:00 | Excel Paz 20:00</b></div>
+    </div>
+  `;
+}
+
+async function triggerScan(mod) {
+  playTone(880, 0.1);
+  logMsg(`Tarama komutu gönderildi (${mod})`);
+  if (!state.demoMode) {
+    try {
+      await fetch(`${state.apiBase}/api/run-bot`, {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({ mod })
+      });
+    } catch (e) {
+      logMsg(`Tarama uyarısı: ${e.message}`);
+    }
+  }
+  speak(`${mod === "hizli" ? "Hızlı tarama" : "Tüm siparişler için tam tarama"} başlatıldı.`);
+}
+
+async function stopBot() {
+  playTone(320, 0.14);
+  logMsg("Bot durdurma komutu gönderildi");
+  if (!state.demoMode) {
+    try {
+      await fetch(`${state.apiBase}/api/stop-bot`, { method: "POST", headers: headers() });
+    } catch (e) {
+      logMsg(`Durdurma uyarısı: ${e.message}`);
+    }
+  }
+  speak("Aktif tarama işlemi durduruldu.");
+}
+
+function readMorningBrief() {
+  const s = state.summary;
+  const msg = `Günaydın kral. Sabah özetin hazır: Toplam ${s.total || 0} kayıt var. ${s.yola_cikan || 0} sipariş yola çıktı, ${s.sorunlu || 0} sorunlu, ${s.iade_riski || 0} iade riski ve ${s.koy || 0} köy dağıtımı bekliyor.`;
+  speak(msg);
+}
+
+function checkHealth() {
+  const s = state.summary;
+  speak(`Sistem sağlığı aktif. Sunucu bağlantısı ${document.getElementById("connStatus").textContent}. Veritabanında ${s.total || 0} kayıt yüklü.`);
+  switchTab("reports");
+}
+
+function exportCsv() {
+  if (!state.orders.length) {
+    speak("Dışa aktarılacak sipariş listesi henüz boş.");
+    return;
+  }
+  const keys = Object.keys(state.orders[0]);
+  const csv = [keys.join(","), ...state.orders.map(r => keys.map(k => `"${String(r[k] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `titan_siparisler_${new Date().toISOString().slice(0,10)}.csv`;
+  a.click();
+  logMsg("Excel/CSV dosyası oluşturuldu");
+  speak("Sipariş raporu Excel uyumlu dosya olarak indirildi.");
+}
+
+function speak(text) {
+  state.lastSpeech = text;
+  document.getElementById("assistantReply").innerHTML = text;
+  if (!("speechSynthesis" in window)) return;
+  window.speechSynthesis.cancel();
+  const utter = new SpeechSynthesisUtterance(text.replace(/<[^>]+>/g, ""));
+  utter.lang = "tr-TR";
+  utter.rate = state.rate;
+  utter.pitch = state.pitch;
+  const voices = window.speechSynthesis.getVoices();
+  const chosen = voices.find(v => v.name === state.voiceName) || voices.find(v => v.lang && v.lang.toLowerCase().startsWith("tr"));
+  if (chosen) utter.voice = chosen;
+  const btn = document.getElementById("coreBtn");
+  btn.classList.add("speaking");
+  utter.onend = () => btn.classList.remove("speaking");
+  window.speechSynthesis.speak(utter);
+}
+
+function speakLast() { if (state.lastSpeech) speak(state.lastSpeech); }
+
+function applyPersonaPreset() {
+  const p = document.getElementById("voicePersona").value;
+  const presets = {
+    nova: { rate: 1.04, pitch: 1.08 },
+    atlas: { rate: 0.94, pitch: 0.84 },
+    aura: { rate: 1.12, pitch: 1.16 },
+    jarvis: { rate: 1.0, pitch: 0.90 }
+  };
+  const cfg = presets[p] || presets.nova;
+  state.persona = p;
+  state.rate = cfg.rate;
+  state.pitch = cfg.pitch;
+  document.getElementById("rateRange").value = cfg.rate;
+  document.getElementById("pitchRange").value = cfg.pitch;
+  saveSettings();
+}
+
+function testSpeech() {
+  speak(`Merhaba kral, ben ${state.persona.toUpperCase()}. Titan Core ses stüdyosu tam kapasite çalışıyor.`);
+}
+
+function handleVoiceQuery(q) {
+  const text = (q || "").toLowerCase();
+  const s = state.summary;
+  if (text.includes("sorun")) {
+    speak(`Şu an ${s.sorunlu || 0} sorunlu sipariş var. Sorunlu ekranına geçiyorum.`);
+    openQueue("sorunlu");
+  } else if (text.includes("iade risk")) {
+    speak(`İade riskinde ${s.iade_riski || 0} sipariş bulunuyor. İade riski listesini açıyorum.`);
+    openQueue("iade_riski");
+  } else if (text.includes("köy") || text.includes("koy")) {
+    speak(`Köy dağıtımı bekleyen ${s.koy || 0} sipariş var.`);
+    openQueue("koy");
+  } else if (text.includes("yola")) {
+    speak(`Yola çıkan ${s.yola_cikan || 0} sipariş görünüyor.`);
+    openQueue("yola_cikan");
+  } else if (text.includes("hızlı tarama")) {
+    triggerScan("hizli");
+  } else if (text.includes("sabah")) {
+    readMorningBrief();
+  } else {
+    speak(`Bugün toplam ${s.total || 0} sipariş, ${s.yola_cikan || 0} yola çıkan ve ${s.sorunlu || 0} sorunlu kayıt mevcut.`);
+  }
+}
+
+function toggleVoice() {
+  playTone(940, 0.08);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    handleVoiceQuery("Bugün kaç sipariş var?");
+    return;
+  }
+  const btn = document.getElementById("coreBtn");
+  const rec = new SR();
+  rec.lang = "tr-TR";
+  rec.interimResults = false;
+  btn.classList.add("listening");
+  document.getElementById("coreOrb").textContent = "DİNLİYOR";
+  rec.onresult = (ev) => {
+    const transcript = ev.results[0][0].transcript;
+    logMsg(`Sesli komut: "${transcript}"`);
+    handleVoiceQuery(transcript);
+  };
+  rec.onerror = () => {
+    btn.classList.remove("listening");
+    document.getElementById("coreOrb").textContent = "KONUŞ";
+  };
+  rec.onend = () => {
+    btn.classList.remove("listening");
+    document.getElementById("coreOrb").textContent = "KONUŞ";
+  };
+  rec.start();
+}
+
+function populateVoices() {
+  if (!("speechSynthesis" in window)) return;
+  const sel = document.getElementById("deviceVoiceSelect");
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return;
+  sel.innerHTML = voices.map(v => `<option value="${v.name}">${v.name} (${v.lang})</option>`).join("");
+  if (state.voiceName) sel.value = state.voiceName;
+}
+
+function saveSettings() {
+  state.apiBase = document.getElementById("apiBaseInput").value.trim() || "http://93.177.102.148:5000";
+  state.apiKey = document.getElementById("apiKeyInput").value.trim();
+  state.persona = document.getElementById("voicePersona").value;
+  state.voiceName = document.getElementById("deviceVoiceSelect").value;
+  state.rate = parseFloat(document.getElementById("rateRange").value || "1.02");
+  state.pitch = parseFloat(document.getElementById("pitchRange").value || "1.05");
+  localStorage.setItem("titan_api_base", state.apiBase);
+  localStorage.setItem("titan_api_key", state.apiKey);
+  localStorage.setItem("titan_persona", state.persona);
+  localStorage.setItem("titan_voice_name", state.voiceName);
+  localStorage.setItem("titan_rate", String(state.rate));
+  localStorage.setItem("titan_pitch", String(state.pitch));
+  logMsg("Ayarlar kaydedildi");
+  refreshAll();
+}
+
+function toggleDemoMode() {
+  state.demoMode = !state.demoMode;
+  localStorage.setItem("titan_demo", String(state.demoMode));
+  document.getElementById("demoToggleBtn").textContent = state.demoMode ? "Mod: Demo" : "Mod: Canlı";
+  document.getElementById("modeBadge").textContent = state.demoMode ? "DEMO" : "CANLI";
+  refreshAll();
+}
+
+if ("speechSynthesis" in window) {
+  window.speechSynthesis.onvoiceschanged = populateVoices;
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("apiBaseInput").value = state.apiBase;
+  document.getElementById("apiKeyInput").value = state.apiKey;
+  document.getElementById("voicePersona").value = state.persona;
+  document.getElementById("rateRange").value = state.rate;
+  document.getElementById("pitchRange").value = state.pitch;
+  document.getElementById("demoToggleBtn").textContent = state.demoMode ? "Mod: Demo" : "Mod: Canlı";
+  document.getElementById("modeBadge").textContent = state.demoMode ? "DEMO" : "CANLI";
+  setTheme(state.theme);
+  populateVoices();
+  refreshAll();
+});
