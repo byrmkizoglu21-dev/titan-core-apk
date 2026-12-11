@@ -1,7 +1,7 @@
 const state = {
   theme: localStorage.getItem("titan_theme") || "cyan",
   apiBase: localStorage.getItem("titan_api_base") || "http://93.177.102.148:5000",
-  apiKey: localStorage.getItem("titan_api_key") || "titani1234",
+  apiKey: localStorage.getItem("titan_api_key") || "titan1234",
   persona: localStorage.getItem("titan_persona") || "nova",
   voiceName: localStorage.getItem("titan_voice_name") || "",
   rate: parseFloat(localStorage.getItem("titan_rate") || "1.02"),
@@ -29,8 +29,8 @@ function playTone(freq = 680, dur = 0.08) {
     const gain = ctx.createGain();
     osc.type = "sine";
     osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    gain.gain.setValueToTime(0.06, ctx.currentTime);
+    gain.gain.exponentialRampToValueToTime(0.0001, ctx.currentTime + dur);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
@@ -74,7 +74,7 @@ function openQueue(q) {
 }
 
 function headers() {
-  const key = (state.apiKey || "titani1234").trim();
+  const key = (state.apiKey || "titan1234").trim();
   return {
     "Content-Type": "application/json",
     "X-API-Key": key,
@@ -122,10 +122,7 @@ async function refreshAll() {
   } catch (e) {
     document.getElementById("connDot").style.background = "var(--bad)";
     document.getElementById("connStatus").textContent = "BAĞLANTI BEKLENİYOR";
-    const mixedTip = (location.protocol === "https:" && String(state.apiBase).startsWith("http://"))
-      ? " (HTTPS sayfadan HTTP VDS engelleniyor olabilir — APK veya HTTP aç)"
-      : "";
-    logMsg(`API uyarısı: ${e.message}${mixedTip}`);
+    logMsg(`API uyarısı (${e.name || "Error"}): ${e.message || e} -> ${state.apiBase}`);
   }
   renderSummary();
   renderOrders();
@@ -384,7 +381,7 @@ function populateVoices() {
 
 function saveSettings() {
   state.apiBase = document.getElementById("apiBaseInput").value.trim() || "http://93.177.102.148:5000";
-  state.apiKey = (document.getElementById("apiKeyInput").value || "").trim() || "titani1234";
+  state.apiKey = (document.getElementById("apiKeyInput").value || "").trim() || "titan1234";
   state.persona = document.getElementById("voicePersona").value;
   state.voiceName = document.getElementById("deviceVoiceSelect").value;
   state.rate = parseFloat(document.getElementById("rateRange").value || "1.02");
