@@ -459,6 +459,8 @@
 
   let ttsAudio = null;
 
+let ttsAudio = null;
+
   function speakAudioFallback(msg) {
     try {
       if (ttsAudio) {
@@ -468,20 +470,35 @@
       let idx = 0;
 
       const playNext = () => {
-        if (idx >= chunks.length) return;
+        if (idx >= chunks.length) {
+          setCoreState("speaking", false);
+          return;
+        }
         const part = chunks[idx++].trim();
         if (!part) return playNext();
         const url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=tr&q=" + encodeURIComponent(part);
         ttsAudio = new Audio(url);
         ttsAudio.playbackRate = Math.max(0.7, Math.min(1.5, getSettingNum("rateRange", 1.02)));
+        ttsAudio.onplay = function () { setCoreState("speaking", true); };
         ttsAudio.onended = playNext;
-        ttsAudio.onerror = playNext;
+        ttsAudio.onerror = function () {
+          log("Google TTS engellendi");
+          setCoreState("speaking", false);
+        };
         const p = ttsAudio.play();
-        if (p && typeof p.catch === "function") p.catch(() => {});
+        if (p && typeof p.catch === "function") {
+          p.catch(function (err) {
+            log("Audio oynatma hatası: " + (err && err.message ? err.message : "izin/ağ"));
+            setCoreState("speaking", false);
+          });
+        }
       };
 
       playNext();
-    } catch (_) {}
+    } catch (err) {
+      log("Fallback hatası: " + (err && err.message ? err.message : ""));
+      setCoreState("speaking", false);
+    }
   }
 
   async function speakFromVds(msg) {
@@ -501,12 +518,18 @@
     });
     if (!res.ok) throw new Error("TTS HTTP " + res.status);
     const blob = await res.blob();
+    if (!blob || blob.size < 200) throw new Error("Boş ses verisi");
+
     const objUrl = URL.createObjectURL(blob);
     if (ttsAudio) {
       try { ttsAudio.pause(); } catch (_) {}
     }
     ttsAudio = new Audio(objUrl);
-    ttsAudio.onplay = function () { setCoreState("speaking", true); };
+    ttsAudio.volume = 1.0;
+    ttsAudio.onplay = function () {
+      setCoreState("speaking", true);
+      log("VDS ses çalıyor (" + voice + ")");
+    };
     ttsAudio.onended = function () {
       setCoreState("speaking", false);
       try { URL.revokeObjectURL(objUrl); } catch (_) {}
@@ -514,13 +537,16 @@
     ttsAudio.onerror = function () {
       setCoreState("speaking", false);
       try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      log("MP3 çalınamadı, yedeğe geçiliyor");
       speakAudioFallback(msg);
     };
     await ttsAudio.play();
   }
 
   function speakNativeFallback(msg) {
-    speakFromVds(msg).catch(function () {
+    speakFromVds(msg).catch(function (err) {
+      const m = err && err.message ? err.message : "bağlantı";
+      log("VDS TTS hatası: " + m);
       try {
         const cap = window.Capacitor;
         const tts = cap && cap.Plugins && (cap.Plugins.TextToSpeech || cap.Plugins.TTS);
