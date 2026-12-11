@@ -1,7 +1,7 @@
 const state = {
   theme: localStorage.getItem("titan_theme") || "cyan",
   apiBase: localStorage.getItem("titan_api_base") || "http://93.177.102.148:5000",
-  apiKey: localStorage.getItem("titan_api_key") || "",
+  apiKey: localStorage.getItem("titan_api_key") || "titani1234",
   persona: localStorage.getItem("titan_persona") || "nova",
   voiceName: localStorage.getItem("titan_voice_name") || "",
   rate: parseFloat(localStorage.getItem("titan_rate") || "1.02"),
@@ -74,13 +74,13 @@ function openQueue(q) {
 }
 
 function headers() {
-  const h = { "Content-Type": "application/json" };
-  if (state.apiKey) {
-    h["X-API-Key"] = state.apiKey;
-    h["X-API-Token"] = state.apiKey;
-    h["X-Titan-Key"] = state.apiKey;
-  }
-  return h;
+  const key = (state.apiKey || "titani1234").trim();
+  return {
+    "Content-Type": "application/json",
+    "X-API-Key": key,
+    "X-API-Token": key,
+    "X-Titan-Key": key
+  };
 }
 
 async function apiGet(path) {
@@ -95,8 +95,16 @@ async function apiGet(path) {
       { id: "SP-904", customer: "Zeynep Arslan", phone: "0535 000 00 04", status: "Köy", queue: "koy", kp: "KP270198204" }
     ];
   }
-  const res = await fetch(`${state.apiBase}${path}`, { headers: headers() });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const base = (state.apiBase || "http://93.177.102.148:5000").replace(/\/+$/, "");
+  const res = await fetch(`${base}${path}`, {
+    method: "GET",
+    headers: headers(),
+    cache: "no-store"
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`HTTP ${res.status} ${txt.slice(0, 80)}`);
+  }
   return await res.json();
 }
 
@@ -104,15 +112,20 @@ async function refreshAll() {
   try {
     const s = await apiGet("/api/summary");
     state.summary = { ...state.summary, ...s };
-    const o = await apiGet("/api/orders");
+    const o = await apiGet("/api/orders").catch(() => []);
     state.orders = Array.isArray(o) ? o : (o.orders || []);
     document.getElementById("connDot").style.background = "var(--ok)";
-    document.getElementById("connStatus").textContent = state.demoMode ? "DEMO VERİ AKTİF" : `${state.apiBase.replace(/^https?:\/\//, "")}`;
+    document.getElementById("connStatus").textContent = state.demoMode
+      ? "DEMO VERİ AKTİF"
+      : `${state.apiBase.replace(/^https?:\/\//, "")} • BAĞLI`;
     logMsg(`Senkron tamam: Toplam ${state.summary.total}, Sorunlu ${state.summary.sorunlu}`);
   } catch (e) {
     document.getElementById("connDot").style.background = "var(--bad)";
     document.getElementById("connStatus").textContent = "BAĞLANTI BEKLENİYOR";
-    logMsg(`API uyarısı: ${e.message}`);
+    const mixedTip = (location.protocol === "https:" && String(state.apiBase).startsWith("http://"))
+      ? " (HTTPS sayfadan HTTP VDS engelleniyor olabilir — APK veya HTTP aç)"
+      : "";
+    logMsg(`API uyarısı: ${e.message}${mixedTip}`);
   }
   renderSummary();
   renderOrders();
@@ -210,7 +223,8 @@ async function triggerScan(mod) {
   logMsg(`Tarama komutu gönderildi (${mod})`);
   if (!state.demoMode) {
     try {
-      await fetch(`${state.apiBase}/api/run-bot`, {
+      const base = (state.apiBase || "http://93.177.102.148:5000").replace(/\/+$/, "");
+      await fetch(`${base}/api/run-bot`, {
         method: "POST",
         headers: headers(),
         body: JSON.stringify({ mod })
@@ -227,7 +241,8 @@ async function stopBot() {
   logMsg("Bot durdurma komutu gönderildi");
   if (!state.demoMode) {
     try {
-      await fetch(`${state.apiBase}/api/stop-bot`, { method: "POST", headers: headers() });
+      const base = (state.apiBase || "http://93.177.102.148:5000").replace(/\/+$/, "");
+      await fetch(`${base}/api/stop-bot`, { method: "POST", headers: headers() });
     } catch (e) {
       logMsg(`Durdurma uyarısı: ${e.message}`);
     }
@@ -369,7 +384,7 @@ function populateVoices() {
 
 function saveSettings() {
   state.apiBase = document.getElementById("apiBaseInput").value.trim() || "http://93.177.102.148:5000";
-  state.apiKey = document.getElementById("apiKeyInput").value.trim();
+  state.apiKey = (document.getElementById("apiKeyInput").value || "").trim() || "titani1234";
   state.persona = document.getElementById("voicePersona").value;
   state.voiceName = document.getElementById("deviceVoiceSelect").value;
   state.rate = parseFloat(document.getElementById("rateRange").value || "1.02");
