@@ -51,7 +51,8 @@
     connected: null,
     lastUpdate: null,
     confirmAll: false,
-    logs: []
+    logs: [],
+    briefText: ""
   };
 
   const CATS = [
@@ -126,7 +127,7 @@
     if (d.startsWith("0") && d.length === 11) return d.slice(1);
     return d;
   }
-  /* Gonderildi kaydi: sunucu alanlari + telefonda kalici yerel kayit */
+
   const SENT_KEY = "titan_sent_local";
   let sentMap = {};
   try { sentMap = JSON.parse(lsGet(SENT_KEY, "{}")) || {}; } catch (_) { sentMap = {}; }
@@ -159,6 +160,7 @@
     return false;
   }
   function isSent(o) { return serverSaysSent(o) || isLocallySent(o); }
+
   function toIso(str) {
     const s = String(str || "");
     let m = s.match(/(\d{4})-(\d{2})-(\d{2})/);
@@ -203,7 +205,7 @@
     if (d.indexOf("iade") >= 0) return "iade";
     if (d.indexOf("teslim edildi") >= 0 || d.indexOf("tamamland") >= 0) return "teslim_edildi";
     if (koy === "1" || koy === "true" || koy === "evet" || d.indexOf("koy") >= 0) return "koy";
-    if (d.indexOf("teslim edilemedi") >= 0 || d.indexOf("sorun") >= 0 || d.indexOf("sube") >= 0) return "sorunlu";
+    if (d.indexOf("teslim edilemedi") >= 0 || d.indexOf("sorun") >= 0) return "sorunlu";
     if (d.indexOf("hazirlan") >= 0) return "hazirlaniyor";
     if (d.indexOf("bekliyor") >= 0 || d.indexOf("beklen") >= 0) return "bekleniyor";
     if (d.indexOf("kargo") >= 0 || d.indexOf("yolda") >= 0 || d.indexOf("yola ") >= 0 || d.indexOf("cikis") >= 0 ||
@@ -211,7 +213,6 @@
         d.indexOf("tasnif") >= 0 || d.indexOf("aktar") >= 0 || d.indexOf("varis") >= 0) return "kargoda";
     return "bekleniyor";
   }
-  function isIade(o) { return getCat(o) === "iade"; }
   function isIadeRisk(o) {
     const f = o.iade_riski ?? o.iade_risk;
     if (f !== undefined && f !== null && f !== "") return truthy(f);
@@ -231,25 +232,59 @@
     });
     return c;
   }
-  /* Canli dagilim: gonderildi olsa da olmasa da TUM siparisler */
+
+  /* Güncel / mesaj bekleyen + genel sayimlar */
   function counts() {
-    const c = countBy(state.orders);
+    const allC = countBy(state.orders);
+    const pendC = countBy(state.orders.filter(function (o) { return !isSent(o); }));
     const s = state.summary || {};
     const tot = Number(s.total);
-    c.pending = state.orders.filter(function (o) { return !isSent(o); }).length;
+
+    const c = Object.assign({}, allC, {
+      all_total: allC.all,
+      all_sorunlu: allC.sorunlu,
+      all_kargoda: allC.kargoda,
+      all_koy: allC.koy,
+      all_teslim: allC.teslim_edildi,
+      all_iade: allC.iade,
+      pending: pendC.all,
+      pending_sorunlu: pendC.sorunlu,
+      pending_kargoda: pendC.kargoda,
+      pending_koy: pendC.koy,
+      pending_teslim: pendC.teslim_edildi,
+      pending_iade: pendC.iade,
+      pending_risk: pendC.iade_risk
+    });
+
     c.partial = !!tot && state.orders.length < tot;
-    c.total = c.partial ? tot : c.all;
-    if (c.partial) {
-      if (s.yola_cikan !== undefined && s.yola_cikan !== null && s.yola_cikan !== "") c.kargoda = Number(s.yola_cikan);
-      if (s.sorunlu !== undefined && s.sorunlu !== null && s.sorunlu !== "") c.sorunlu = Number(s.sorunlu);
-      if (s.iade_riski !== undefined && s.iade_riski !== null && s.iade_riski !== "") c.iade_risk = Number(s.iade_riski);
+    c.total = c.partial ? tot : allC.all;
+
+    // Güncel ekranlarda (Sorunlu, Yola Çıkan vb.) mesaj bekleyen güncel sayıyı göster
+    if (s.sorunlu_bekleyen !== undefined && s.sorunlu_bekleyen !== null && s.sorunlu_bekleyen !== "") {
+      c.sorunlu = Number(s.sorunlu_bekleyen);
+    } else if (s.bugun_sorunlu !== undefined && s.bugun_sorunlu !== null && s.bugun_sorunlu !== "") {
+      c.sorunlu = Number(s.bugun_sorunlu);
+    } else {
+      c.sorunlu = pendC.sorunlu;
     }
+
+    if (s.yola_cikan_bekleyen !== undefined && s.yola_cikan_bekleyen !== null && s.yola_cikan_bekleyen !== "") {
+      c.kargoda = Number(s.yola_cikan_bekleyen);
+    } else {
+      c.kargoda = pendC.kargoda;
+    }
+
+    c.koy = pendC.koy;
+    c.teslim_edildi = pendC.teslim_edildi;
+    c.iade = pendC.iade;
+    c.iade_risk = pendC.iade_risk;
     return c;
   }
-  /* Sadece mesaj bekleyenler */
+
   function pendingCounts() {
     return countBy(state.orders.filter(function (o) { return !isSent(o); }));
   }
+
   function getFilteredOrders() {
     const sEl = $("searchInput");
     const dEl = $("dateFilterInput");
@@ -263,10 +298,6 @@
       const hay = (getNo(o) + " " + getAd(o) + " " + getKp(o) + " " + getTel10(o) + " " + getDurum(o)).toLowerCase();
       return hay.indexOf(q) >= 0;
     });
-  }
-  function sumNum(key, fallback) {
-    const v = (state.summary || {})[key];
-    return (v === undefined || v === null || v === "") ? fallback : v;
   }
 
   /* ---------- Log / Toast ---------- */
@@ -381,12 +412,14 @@
   async function markWaSent(order) {
     const no = getNo(order);
     if (!no) throw new Error("Sipariş no yok");
-    if (state.demo) return;
-    const r = await callApi("/api/orders/" + encodeURIComponent(no) + "/wa-sent", "POST");
+    if (!state.demo) {
+      const r = await callApi("/api/orders/" + encodeURIComponent(no) + "/wa-sent", "POST");
+      let info = "";
+      try { info = JSON.stringify(r).slice(0, 80); } catch (_) {}
+      log("wa-sent #" + no + " -> OK " + info);
+    }
     markLocalSent(order);
-    let info = "";
-    try { info = JSON.stringify(r).slice(0, 80); } catch (_) {}
-    log("wa-sent #" + no + " -> OK " + info);
+    order.whatsapp_durumu = "Gönderildi";
   }
 
   function setConn(ok) {
@@ -440,7 +473,7 @@
           if (manual) toast("Bağlantı yok: " + state.apiBase, 3500);
         }
       }
-    } catch (err) {
+    } catch (_) {
       state.connected = false;
       setConn(false);
     } finally {
@@ -456,7 +489,6 @@
     return isNaN(v) ? def : v;
   }
 
-  /* Capacitor yerel eklentileri (APK icinde) */
   function isNative() {
     const cap = window.Capacitor;
     if (!cap) return false;
@@ -602,25 +634,25 @@
       return readMorningBrief();
     }
     if (t.indexOf("iade") >= 0 && t.indexOf("risk") >= 0) {
-      return speak(c.iade_risk > 0 ? c.iade_risk + " iade riskli sipariş bulunuyor." : "İade riskli sipariş bulunmuyor.");
+      return speak(c.iade_risk > 0 ? c.iade_risk + " iade riskli mesaj bekleyen sipariş bulunuyor." : "İade riskli sipariş bulunmuyor.");
     }
     if (t.indexOf("sorun") >= 0) {
-      if (!c.sorunlu) return speak("Sorunlu kargo bulunmuyor.");
-      const nos = state.orders.filter(function (o) { return getCat(o) === "sorunlu"; })
+      if (!c.sorunlu) return speak("Mesaj bekleyen sorunlu kargo bulunmuyor.");
+      const nos = state.orders.filter(function (o) { return !isSent(o) && getCat(o) === "sorunlu"; })
         .slice(0, 3).map(getNo).filter(Boolean);
-      return speak(c.sorunlu + " sorunlu kargo bulunuyor." + (nos.length ? " İlk siparişler: " + nos.join(", ") + "." : ""));
+      return speak(c.sorunlu + " mesaj bekleyen sorunlu kargo bulunuyor." + (nos.length ? " İlk siparişler: " + nos.join(", ") + "." : ""));
     }
-    if (t.indexOf("köy") >= 0) return speak(c.koy + " sipariş köy dağıtımında.");
-    if (t.indexOf("kargo") >= 0 || t.indexOf("yola") >= 0 || t.indexOf("yolda") >= 0) return speak(c.kargoda + " sipariş kargoda.");
+    if (t.indexOf("köy") >= 0) return speak(c.koy + " mesaj bekleyen köy dağıtımı siparişi var.");
+    if (t.indexOf("kargo") >= 0 || t.indexOf("yola") >= 0 || t.indexOf("yolda") >= 0) return speak(c.kargoda + " mesaj bekleyen kargo bulunuyor.");
     if (t.indexOf("teslim") >= 0) {
-      return speak(c.teslim_edildi + " sipariş teslim edilmiş. Bunların " + pendingCounts().teslim_edildi + " tanesi için teşekkür mesajı bekliyor.");
+      return speak(c.teslim_edildi + " sipariş için teslim teşekkür mesajı bekliyor.");
     }
-    if (t.indexOf("iade") >= 0) return speak(c.iade + " iade siparişi bulunuyor.");
+    if (t.indexOf("iade") >= 0) return speak(c.iade + " mesaj bekleyen iade siparişi bulunuyor.");
     if (t.indexOf("hazırlan") >= 0) return speak(c.hazirlaniyor + " sipariş hazırlanıyor.");
     if (t.indexOf("mesaj") >= 0 || t.indexOf("bekleyen") >= 0) return speak(c.pending + " siparişte mesaj bekliyor.");
     if (t.indexOf("beklen") >= 0) return speak(c.bekleniyor + " sipariş bekleniyor durumunda.");
     const today = daySummary(isoOf(new Date()));
-    return speak("Toplam " + c.total + " sipariş bulunuyor." + (today.all ? " Bugün " + today.all + " yeni sipariş geldi." : ""));
+    return speak("Toplam " + c.total + " sipariş bulunuyor, " + c.pending + " tanesi mesaj bekliyor." + (today.all ? " Bugün " + today.all + " yeni sipariş geldi." : ""));
   }
 
   let recog = null;
@@ -835,9 +867,8 @@
     } else {
       text += "Siparişlerde tarih bilgisi okunamadı, bu yüzden dün ve bugünü ayıramadım. ";
     }
-    text += "Genel durumda toplam " + g.total + " sipariş var: " + g.kargoda + " kargoda, " +
-      g.teslim_edildi + " teslim edilmiş, " + g.sorunlu + " sorunlu, " + g.koy + " köy dağıtımında, " +
-      g.iade + " iade. " + g.pending + " siparişte mesaj bekliyor.";
+    text += "Genel durumda toplam " + g.total + " sipariş var, " + g.pending + " tanesi mesaj bekliyor: " +
+      g.kargoda + " kargoda, " + g.sorunlu + " sorunlu, " + g.koy + " köy dağıtımında, " + g.iade + " iade.";
     state.briefText = text;
 
     const m = ensureBriefModal();
@@ -849,8 +880,8 @@
       html += '<p class="tt-hint">Siparişlerde okunabilir tarih alanı yok. Raporlar sekmesindeki log kutusunda sipariş alanları listelenir.</p>';
     }
     html += '<div class="tt-sub">Genel (tüm siparişler)</div>' + summaryRows({
-      all: g.total, kargoda: g.kargoda, teslim_edildi: g.teslim_edildi, sorunlu: g.sorunlu,
-      koy: g.koy, iade: g.iade, bekleniyor: g.bekleniyor, hazirlaniyor: g.hazirlaniyor, pending: g.pending
+      all: g.all_total, kargoda: g.all_kargoda, teslim_edildi: g.all_teslim, sorunlu: g.all_sorunlu,
+      koy: g.all_koy, iade: g.all_iade, bekleniyor: g.bekleniyor, hazirlaniyor: g.hazirlaniyor, pending: g.pending
     }, false);
     $("ttBriefBody").innerHTML = html;
     m.style.display = "flex";
@@ -888,8 +919,7 @@
     const ms = Date.now() - t0;
     state.connected = ok;
     setConn(ok);
-    const btns = document.querySelectorAll(".queue-btn");
-    btns.forEach(function (b) {
+    document.querySelectorAll(".queue-btn").forEach(function (b) {
       const oc = b.getAttribute("onclick") || "";
       if (oc.indexOf("checkHealth") >= 0) {
         const bd = b.querySelector(".badge");
@@ -920,9 +950,7 @@
   }
 
   /* ---------- Ayarlar ---------- */
-  function saveSettings() {
-    const ev = window.event;
-    const fromButton = !!(ev && ev.target && ev.target.tagName === "BUTTON" && String(ev.target.className).indexOf("primary") >= 0);
+  function saveSettings(fromButton) {
     const bEl = $("apiBaseInput");
     const kEl = $("apiKeyInput");
     const base = bEl ? String(bEl.value || "").trim() : "";
@@ -977,7 +1005,7 @@
       state.qmode = "pending";
       state.category = "all";
     } else {
-      state.qmode = "all";
+      state.qmode = "pending";
       state.category = QUEUE_MAP[key] || key || "all";
     }
     switchTab("queues");
@@ -1021,7 +1049,7 @@
         ["pending", "Mesaj Bekl.", "mesaj"]
       ];
       const html = '<div class="glass section" id="livePanel">' +
-        '<div class="section-title">Canlı Dağılım</div>' +
+        '<div class="section-title">Canlı Dağılım (Mesaj Bekleyen)</div>' +
         '<div class="tt-tiles">' + tiles.map(function (t) {
           return '<button type="button" class="tt-tile" onclick="openQueue(\'' + t[2] + '\')">' +
             '<span class="tt-tl">' + t[1] + '</span><b data-live="' + t[0] + '">0</b></button>';
@@ -1083,7 +1111,7 @@
     if (mb) {
       mb.innerHTML =
         '<button type="button" data-m="pending" class="chip' + (state.qmode === "pending" ? " on" : "") + '">✉️ Mesaj Bekleyen ' + pend.all + "</button>" +
-        '<button type="button" data-m="all" class="chip' + (state.qmode === "all" ? " on" : "") + '">📋 Tüm Siparişler ' + live.all + "</button>";
+        '<button type="button" data-m="all" class="chip' + (state.qmode === "all" ? " on" : "") + '">📋 Tüm Siparişler ' + live.all_total + "</button>";
     }
     const bar = $("catBar");
     if (bar) {
@@ -1127,13 +1155,13 @@
     const c = counts();
     const bars = $("barsBox");
     if (bars) {
-      const total = Math.max(1, c.all);
+      const total = Math.max(1, c.all_total);
       const items = [
-        ["Kargoda", c.kargoda, "var(--accent)"],
-        ["Teslim Edildi", c.teslim_edildi, "var(--ok)"],
-        ["Sorunlu", c.sorunlu, "var(--bad)"],
-        ["İade", c.iade, "var(--bad)"],
-        ["Köy Dağıtımı", c.koy, "var(--warn)"],
+        ["Kargoda (Genel)", c.all_kargoda, "var(--accent)"],
+        ["Teslim Edildi (Genel)", c.all_teslim, "var(--ok)"],
+        ["Sorunlu (Genel)", c.all_sorunlu, "var(--bad)"],
+        ["İade (Genel)", c.all_iade, "var(--bad)"],
+        ["Köy Dağıtımı (Genel)", c.all_koy, "var(--warn)"],
         ["Bekleniyor", c.bekleniyor, "var(--accent-2)"],
         ["Hazırlanıyor", c.hazirlaniyor, "var(--muted)"]
       ];
@@ -1154,9 +1182,9 @@
         '<div class="tt-kv"><span>Toplam sipariş</span><b>' + esc(c.total) + "</b></div>" +
         '<div class="tt-kv"><span>Yüklenen liste</span><b>' + state.orders.length + (c.partial ? " (kısmi)" : "") + "</b></div>" +
         '<div class="tt-kv"><span>Mesaj bekleyen</span><b>' + c.pending + "</b></div>" +
+        '<div class="tt-kv"><span>Sorunlu (Bekleyen / Genel)</span><b>' + c.pending_sorunlu + " / " + c.all_sorunlu + "</b></div>" +
         '<div class="tt-kv"><span>İade riski</span><b>' + esc(c.iade_risk) + "</b></div>" +
         '<div class="tt-kv"><span>Sunucu özeti (yolda / sorunlu)</span><b>' + esc(s.yola_cikan ?? "-") + " / " + esc(s.sorunlu ?? "-") + "</b></div>" +
-        '<div class="tt-kv"><span>Hesaplanan (kargoda / sorunlu)</span><b>' + countBy(state.orders).kargoda + " / " + countBy(state.orders).sorunlu + "</b></div>" +
         '<div class="tt-kv"><span>API</span><b style="word-break:break-all">' + esc(state.apiBase) + "</b></div>";
     }
     const raw = $("rawStatusBox");
@@ -1224,12 +1252,11 @@
       try {
         await markWaSent(ord);
         const no = getNo(ord);
-        ord.whatsapp_durumu = "Gönderildi";
         m.style.display = "none";
         log("WA gönderildi işaretlendi: #" + no);
         renderAll();
         toast("Gönderildi olarak işaretlendi", 2000);
-      } catch (err) {
+      } catch (_) {
         toast("VDS'e bildirilemedi, tekrar deneyin", 3500);
       }
       btn.disabled = false;
@@ -1266,19 +1293,13 @@
     btn.disabled = true;
     let ok = 0;
     let fail = 0;
-    const done = new Set();
     for (let i = 0; i < list.length; i += 5) {
       const chunk = list.slice(i, i + 5);
       btn.textContent = "İşleniyor " + Math.min(i + 5, list.length) + "/" + list.length;
       const res = await Promise.allSettled(chunk.map(function (o) { return markWaSent(o); }));
-      res.forEach(function (r, j) {
-        if (r.status === "fulfilled") {
-          ok++;
-          done.add(getNo(chunk[j]));
-          chunk[j].whatsapp_durumu = "Gönderildi";
-        } else {
-          fail++;
-        }
+      res.forEach(function (r) {
+        if (r.status === "fulfilled") ok++;
+        else fail++;
       });
     }
     btn.disabled = false;
